@@ -14,7 +14,14 @@ import { TeamClient } from '../runtime/opencode/plugins/vibe-v2/team/client.ts';
 import { clearDeviceBinding,stateDir,withStateLock,boundStateDir } from '../runtime/opencode/plugins/vibe-v2/team/device-state.ts';
 
 // Real Workbench process (sibling worktree) + two independent plugin clients (V14).
-const SERVER = resolve(import.meta.dirname, '..', '..', 'team-workspace-workbench', 'server', 'main.ts');
+// The sibling directory was renamed to vibe-coding-workbench; accept the current name,
+// the historical one, and an explicit override so a rename never breaks the test.
+const SERVER = process.env.VIBE_WORKBENCH_SERVER
+  ? resolve(process.env.VIBE_WORKBENCH_SERVER)
+  : ['vibe-coding-workbench', 'team-workspace-workbench']
+      .map(name => resolve(import.meta.dirname, '..', '..', name, 'server', 'main.ts'))
+      .find(candidate => existsSync(candidate))
+    ?? resolve(import.meta.dirname, '..', '..', 'vibe-coding-workbench', 'server', 'main.ts');
 const ADMIN = 'e'.repeat(40);
 
 test('two devices converge through a real Workbench: sync, conflict, delete', { timeout: 90000 }, async (t) => {

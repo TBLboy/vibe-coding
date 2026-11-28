@@ -5,8 +5,15 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {initLocal} from '../runtime/opencode/plugins/vibe-v2/team/init-local.ts';
+import {existsSync} from 'node:fs';
 const packPath=resolve(import.meta.dirname,'../shared/team-contracts/templates/engineering-dev.json');
-const serverExporter=resolve(import.meta.dirname,'../../team-workspace-workbench/scripts/export-template.ts');
+// The sibling worktree is now vibe-coding-workbench; keep the historical name as fallback.
+const serverExporter=process.env.VIBE_WORKBENCH_EXPORTER
+  ? resolve(process.env.VIBE_WORKBENCH_EXPORTER)
+  : ['vibe-coding-workbench','team-workspace-workbench']
+      .map(name=>resolve(import.meta.dirname,'../..',name,'scripts/export-template.ts'))
+      .find(candidate=>existsSync(candidate))
+    ?? resolve(import.meta.dirname,'../../vibe-coding-workbench/scripts/export-template.ts');
 test('canonical template is deterministic and local init matches exactly; existing logs and nested roots stay intact',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'init-refine-'));const env=process.env.OPENCODE_CONFIG_DIR;process.env.OPENCODE_CONFIG_DIR=join(dir,'config');t.after(async()=>{if(env===undefined)delete process.env.OPENCODE_CONFIG_DIR;else process.env.OPENCODE_CONFIG_DIR=env;await rm(dir,{recursive:true,force:true});});
  const root=join(dir,'root');await mkdir(root);const pack=await readFile(packPath,'utf8');assert.equal(execFileSync(process.execPath,['--experimental-strip-types',serverExporter],{encoding:'utf8',stdio:['ignore','pipe','ignore']}),pack);
