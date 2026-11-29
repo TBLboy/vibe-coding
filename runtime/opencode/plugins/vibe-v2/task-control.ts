@@ -22,6 +22,26 @@ export interface ReviewCall { messageID: string; id: string }
 interface Receipt { owner: string; policy: Task["policy"]; digest: string; closed: boolean; review?: { digest: string; call?: ReviewCall; childSessionID?: string } }
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const MAIN_TRANSITIONS = ["begin_implementation", "begin_verification", "verification_passed", "verification_failed", "invalidate_verification", "record_decision", "block", "cancel"] as const;
+const REVIEWER_TRANSITIONS = ["review_go", "review_changes_required"] as const;
+/** A missing record is the first contact most Tasks have with the Runtime: name the
+ * path, the frozen policy that must match, and a record that passes validation as-is. */
+function startHint(taskID: string, path: string, policy: Task["policy"]): string {
+  const template = {
+    id: taskID, title: "<short title>", goal: "<objective, scope and constraints>", doneWhen: ["<observable acceptance criterion>"],
+    policy, status: "active", phase: "prepare", decisions: [],
+    verification: { status: "not_run", summary: "", checks: [], limitations: [] },
+  };
+  return [
+    `No Task record at ${path}.`,
+    "Create a fresh active/prepare record (UTF-8, no byte-order mark), then call start again:",
+    JSON.stringify(template, null, 2),
+  ].join("\n");
+}
+async function exists(path: string): Promise<boolean> {
+  try { await realpath(path); return true; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+}
 const locks = new Map<string, Promise<void>>();
 async function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const previous = locks.get(key) ?? Promise.resolve();
@@ -104,12 +124,18 @@ export function createTaskController(host: ControlHost) {
   }
   type Location = Awaited<ReturnType<typeof location>>;
   async function load(loc: Location, taskID: string) {
+    if (!await exists(loc.path)) throw new Error(`Task record not found: ${loc.path}`);
     if (await realpath(loc.path) !== loc.path) throw new Error("Unsafe Task file");
     const raw = await readFile(loc.path, "utf8");
-    const value = JSON.parse(raw) as Task;
+    // A byte-order mark carries no JSON meaning; ignoring it keeps editors and
+    // PowerShell writers from turning a valid record into an opaque parse error.
+    const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
+    let value: Task;
+    try { value = JSON.parse(text) as Task; }
+    catch (error) { throw new Error(`Task record is not valid JSON: ${loc.path} (${error instanceof Error ? error.message : String(error)}). Save it as UTF-8 without a byte-order mark, then retry`); }
     const problems = validateTaskRecord(value, taskID);
     if (problems.length) throw new Error(problems.join("; "));
-    return { task: value, digest: hash(raw) };
+    return { task: value, digest: hash(text) };
   }
   async function save(loc: Location, task: Task, receipt: Receipt) {
     const problems = validateTaskRecord(task, task.id);
@@ -149,8 +175,9 @@ export function createTaskController(host: ControlHost) {
       await ensureNoOther(sessionID, taskID);
       if (action === "start") {
         if (await storage.get(loc.key)) throw new Error("Task ID is already registered; use resume");
-        const { task } = await load(loc, taskID);
         const mode = normalizeMode(await storage.get(modeStorageKey(sessionID)));
+        if (!await exists(loc.path)) throw new Error(startHint(taskID, loc.path, mode));
+        const { task } = await load(loc, taskID);
         const fresh = createTask({ id: task.id, title: task.title, goal: task.goal, doneWhen: task.doneWhen, policy: mode });
         if (task.policy !== mode || task.status !== "active" || task.phase !== "prepare" || task.verification.status !== "not_run" || task.review || task.decisions.length) throw new Error("New Task must be a fresh prepare record matching Session mode");
         await save(loc, fresh, { owner: sessionID, policy: mode, digest: "", closed: false });
@@ -241,6 +268,9 @@ export function createTaskController(host: ControlHost) {
           event = { type: e.type, evidence: await fingerprintArtifacts(workspace, strings(e.artifacts)) }; break;
         }
         case "verification_passed": {
+          // Never-begun and stale evidence fail the same freshness check; only the
+          // stale case means the checks themselves must be re-run.
+          if (task.phase !== "verify" || !task.verification.evidence) throw new Error(`Verification has not begun (phase: ${task.phase}); call begin_verification with the covered artifacts before recording a result`);
           if (!await current(task, sessionID)) throw new Error("Artifact evidence changed or missing; invalidate verification and re-run checks");
           if (e.status !== undefined && e.status !== "passed" && e.status !== "not_applicable") throw new Error("Invalid verification status");
           event = { type: e.type, status: e.status, summary: string(e.summary), checks: optionalStrings(e.checks), limitations: optionalStrings(e.limitations), notApplicableReason: optionalString(e.notApplicableReason) }; break;
@@ -249,7 +279,12 @@ export function createTaskController(host: ControlHost) {
         case "invalidate_verification": event = { type: e.type }; break;
         case "record_decision": event = { type: e.type, decision: string(e.decision) }; break;
         case "block": case "cancel": event = { type: e.type, reason: string(e.reason) }; break;
-        default: throw new Error("Unknown or reviewer-only transition");
+        default: {
+          const type = String(e.type);
+          throw new Error((REVIEWER_TRANSITIONS as readonly string[]).includes(type)
+            ? `Transition "${type}" is reviewer-only; Runtime records it from the bound reviewer child, never from vibe-main`
+            : `Unsupported transition type: ${typeof e.type === "string" ? `"${type}"` : "(missing)"}. Use one of: ${MAIN_TRANSITIONS.join(", ")}`);
+        }
       }
       task = transitionTask(task, event);
       await save(loc, task, { owner: sessionID, policy: task.policy, digest: "", closed: false });

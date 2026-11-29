@@ -119,6 +119,9 @@ during the model wait. Do not print raw provider-routing responses.
 | Task control: resume | Restores an active pointer without changing frozen Task policy |
 | Task control: pause | Requires a blocked Task and invalidates its pending review permit |
 | Task control: close | Requires terminal Task state and valid completion conditions |
+| Task control: rejected start | Names the record path, the Session-mode policy and a valid prepare template; a UTF-8 BOM is ignored; malformed JSON names the file and the encoding hazard |
+| Task control: rejected transition | Lists the valid transition types; reviewer-only types are named as such |
+| Task control: early verification result | Reports that verification has not begun instead of stale evidence |
 | `/fast` | Mode stored as fast; brief acknowledgement only |
 | `/balanced` | Mode stored as balanced; brief acknowledgement only |
 | `/strict` | Mode stored as strict; brief acknowledgement only |
@@ -228,6 +231,13 @@ reset/replay rejection, frozen strict policy and the two-repair cap. Existing
 synchronous native completion and fast/balanced denial tests remain in place.
 These are host simulations; live installed-plugin smoke on the target build
 remains a separate gate, not implied by a green local suite.
+
+Task control rejections are also asserted for actionability: a start with no record
+names the path, the frozen policy and a valid prepare template; a UTF-8 BOM is
+ignored while malformed JSON names the file; an unsupported transition lists the
+valid types and identifies reviewer-only ones; and `verification_passed` before
+`begin_verification` reports that verification has not begun. Gates and Task bytes
+are unchanged by these messages.
 
 ## P2 — engineering capability evaluation
 

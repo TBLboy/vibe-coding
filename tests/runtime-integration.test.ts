@@ -384,3 +384,30 @@ test("Reviewer permission hook cannot promote a later allow into write, command,
     await h.permission(event); assert.equal(event.effect,"allow");
   }
 });
+
+test("Task lifecycle rejections name the failing step, not the symptom", async t => {
+  const h = await harness(t);
+  const start = (id = "t1") => h.call("vibe_task_control", { action: "start", taskID: id });
+
+  // A missing record is the first contact a Task has with the Runtime.
+  const missing = await start();
+  assert.match(missing, /No Task record at .*t1\.json/);
+  assert.match(missing, /"phase": "prepare"/);
+  assert.match(missing, /"policy": "balanced"/);
+
+  // Malformed JSON names the file and the encoding hazard instead of an invisible token.
+  await writeFile(resolve(h.root, ".vibe/tasks/t2.json"), "{ not json");
+  assert.match(await start("t2"), /not valid JSON: .*t2\.json.*byte-order mark/);
+
+  // A byte-order mark carries no JSON meaning, so the same record stays readable.
+  const record = createTask({ id: "t1", title: "Task", goal: "G", doneWhen: ["A"], policy: "balanced" });
+  await writeFile(resolve(h.root, ".vibe/tasks/t1.json"), "\uFEFF" + JSON.stringify(record, null, 2) + "\n");
+  assert.match(await start(), /started in prepare/);
+
+  // Reviewer verdicts stay out of the main Agent's reach, and the message says why.
+  assert.match(await h.step("review_go"), /reviewer-only/);
+  assert.match(await h.step("complete"), /Unsupported transition type: "complete".*begin_verification/);
+
+  // Verification that never began is not stale evidence.
+  assert.match(await h.step("verification_passed", { summary: "OK" }), /Verification has not begun \(phase: prepare\)/);
+});
