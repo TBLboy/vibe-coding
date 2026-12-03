@@ -2,7 +2,9 @@
 
 This installer owns only the V2 runtime files it copies and the exact config
 entries it adds. It never installs providers, models, MCPs, external packages,
-or user permissions. All writes are preceded by a timestamped backup.
+or user permissions. It also trims the host's built-in agents that this layer
+replaces, restoring the user's own values on uninstall. All writes are preceded
+by a timestamped backup.
 """
 
 from __future__ import annotations
@@ -21,6 +23,16 @@ from datetime import datetime, timezone
 STATE_FILE = ".vibe-v2-installation-state.json"
 PLUGIN_SPEC = "./runtime/opencode/plugins/vibe-v2"
 AGENT_FILES = ("vibe-main.md", "vibe-reviewer.md")
+# Built-in OpenCode agents this layer replaces. `plan` duplicates the Session-mode
+# idea while being unable to edit files, so it is removed outright. `build`,
+# `general` and `explore` are superseded by vibe-main and vibe-reviewer, but `build`
+# stays loadable because the host falls back to it when `default_agent` is unusable.
+MANAGED_AGENTS = {
+    "plan": {"disabled": True},
+    "build": {"hidden": True},
+    "general": {"hidden": True},
+    "explore": {"hidden": True},
+}
 COPY_ROOTS = (
     (Path("runtime/core"), Path("runtime/core")),
     (Path("shared/team-contracts"), Path("shared/team-contracts")),
@@ -168,17 +180,43 @@ def merge_config(home: Path, previous_state: dict | None) -> dict:
     config["plugin"] = plugins
     previous_default = config.get("default_agent") if "default_agent" in config else None
     config["default_agent"] = "vibe-main"
+    agents = config.get("agents")
+    if agents is None:
+        agents = {}
+    if not isinstance(agents, dict):
+        raise RuntimeError("opencode.json agents must be an object when present")
+    agent_ownership = {}
+    for agent_id, fields in MANAGED_AGENTS.items():
+        entry = agents.get(agent_id)
+        if entry is None:
+            entry = {}
+            agents[agent_id] = entry
+        if not isinstance(entry, dict):
+            raise RuntimeError(f"opencode.json agents.{agent_id} must be an object")
+        record = {}
+        for field, value in fields.items():
+            record[field] = {"present": field in entry, "previous": entry.get(field), "applied": value}
+            entry[field] = value
+        agent_ownership[agent_id] = record
+    config["agents"] = agents
     current_ownership = {
         "file_existed": existed,
         "plugin_added": added,
         "default_agent_previous": previous_default,
         "default_agent_was_present": "default_agent" in read_json(path, {}) if existed else False,
+        "agents": agent_ownership,
     }
     # An update must retain the original ownership facts. Otherwise the second
     # install observes its own plugin/default-agent values, records that it
     # added nothing, and a later uninstall leaves V2 configuration behind.
     prior_ownership = previous_state.get("config") if isinstance(previous_state, dict) else None
-    ownership = prior_ownership if isinstance(prior_ownership, dict) else current_ownership
+    if isinstance(prior_ownership, dict):
+        ownership = dict(prior_ownership)
+        ownership.setdefault("agents", agent_ownership)
+        ownership.setdefault("plugin_added", added)
+        ownership.setdefault("file_existed", existed)
+    else:
+        ownership = current_ownership
     return {
         "config": config,
         "ownership": ownership,
@@ -294,6 +332,14 @@ def verify(root: Path, home: Path) -> None:
         failures.append("opencode.json: plugin entry")
     if config.get("default_agent") != "vibe-main":
         failures.append("opencode.json: default_agent")
+    agents = config.get("agents")
+    if not isinstance(agents, dict):
+        failures.append("opencode.json: agents")
+    else:
+        for agent_id, fields in MANAGED_AGENTS.items():
+            entry = agents.get(agent_id)
+            if not isinstance(entry, dict) or any(entry.get(field) != value for field, value in fields.items()):
+                failures.append(f"opencode.json: agents.{agent_id}")
     if failures:
         raise RuntimeError("V2 installation verification failed: " + ", ".join(failures))
     print("[+] Vibe Coding V2 installation verification passed.")
@@ -326,6 +372,25 @@ def uninstall(home: Path) -> None:
             config["default_agent"] = ownership.get("default_agent_previous")
         else:
             config.pop("default_agent", None)
+    agents = config.get("agents")
+    agent_ownership = ownership.get("agents")
+    if isinstance(agents, dict) and isinstance(agent_ownership, dict):
+        for agent_id, record in agent_ownership.items():
+            entry = agents.get(agent_id)
+            if not isinstance(entry, dict) or not isinstance(record, dict):
+                continue
+            for field, info in record.items():
+                if not isinstance(info, dict) or entry.get(field) != info.get("applied"):
+                    # The user changed this value after installation; leave it alone.
+                    continue
+                if info.get("present"):
+                    entry[field] = info.get("previous")
+                else:
+                    entry.pop(field, None)
+            if not entry:
+                agents.pop(agent_id, None)
+        if not agents:
+            config.pop("agents", None)
     write_json_atomic(config_path(home), config)
     state_path(home).unlink(missing_ok=True)
     for relative in sorted(state.get("created_dirs", []), key=lambda item: item.count("/"), reverse=True):

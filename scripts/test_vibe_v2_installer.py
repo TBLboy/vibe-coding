@@ -41,6 +41,9 @@ class InstallerTests(unittest.TestCase):
             self.assertIn("user-plugin", installed["plugin"])
             self.assertIn(installer.PLUGIN_SPEC, installed["plugin"])
             self.assertEqual(installed["default_agent"], "vibe-main")
+            self.assertTrue(installed["agents"]["plan"]["disabled"])
+            for agent_id in ("build", "general", "explore"):
+                self.assertTrue(installed["agents"][agent_id]["hidden"], agent_id)
             self.assertTrue((home / "skills" / "a-verification" / "SKILL.md").is_file())
             self.assertEqual((home / "skills" / "b-web-research-tooling" / "SKILL.md").read_bytes(),
                              (ROOT / "skills" / "b-web-research-tooling" / "SKILL.md").read_bytes())
@@ -109,6 +112,29 @@ class InstallerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "unowned or user-modified"):
                 installer.install(ROOT, home)
             self.assertEqual(agent.read_text(), "user edited")
+
+    def test_builtin_agent_trimming_preserves_user_agent_settings(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary) / "opencode"
+            home.mkdir()
+            original = {
+                "plugin": [],
+                "agents": {
+                    "build": {"model": "user/model"},
+                    "my-helper": {"mode": "primary", "system": "keep me"},
+                },
+            }
+            (home / "opencode.json").write_text(json.dumps(original), encoding="utf-8")
+            installer.install(ROOT, home)
+            installed = json.loads((home / "opencode.json").read_text(encoding="utf-8"))
+            self.assertEqual(installed["agents"]["plan"], {"disabled": True})
+            self.assertEqual(installed["agents"]["build"], {"model": "user/model", "hidden": True})
+            self.assertEqual(installed["agents"]["general"], {"hidden": True})
+            self.assertEqual(installed["agents"]["explore"], {"hidden": True})
+            self.assertEqual(installed["agents"]["my-helper"], original["agents"]["my-helper"])
+            installer.verify(ROOT, home)
+            installer.uninstall(home)
+            self.assertEqual(json.loads((home / "opencode.json").read_text(encoding="utf-8")), original)
 
     def test_uninstall_preserves_user_changed_default_agent(self):
         with tempfile.TemporaryDirectory() as temporary:
