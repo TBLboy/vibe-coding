@@ -68,6 +68,14 @@
         "minLength": 1
       }
     },
+    "engineeringRisk": {
+      "description": "Declared implementation risk. Informational for verification depth and audit; it never gates execution or changes policy.",
+      "enum": [
+        "quick",
+        "standard",
+        "strict"
+      ]
+    },
     "verification": {
       "type": "object",
       "additionalProperties": false,

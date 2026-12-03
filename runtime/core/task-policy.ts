@@ -16,7 +16,7 @@ export interface TaskNeedSignals {
   explicitAcceptanceCriteria?: boolean;
   /** A durable business or technical decision was made. */
   durableDecision?: boolean;
-  /** A material risk makes tracking useful; this does not authorize strict-risk implementation. */
+  /** A material risk makes tracking useful; it does not gate execution or change policy. */
   highRisk?: boolean;
   /** More than one meaningful implementation step is expected. */
   multiStep?: boolean;

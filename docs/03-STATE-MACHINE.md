@@ -100,7 +100,7 @@ Create a fresh JSON matching the schema (`active/prepare`, `not_run`, empty deci
 | action | event / conditions |
 |---|---|
 | `start` | Fresh prepare record; policy equals current Session mode |
-| `transition` | `{type:"begin_implementation", risk:"quick"\|"standard"\|"strict"}`; strict risk requires strict policy |
+| `transition` | `{type:"begin_implementation", risk:"quick"\|"standard"\|"strict"}`; the value is recorded as `engineeringRisk` and never gated |
 | `transition` | `{type:"record_decision", decision:"…"}` in prepare/implement |
 | `transition` | `{type:"begin_verification", artifacts:["relative/path", ...]}` BEFORE checks; include requirements, test harness, dependency locks and unchanged relevant artifacts |
 | `transition` | `{type:"verification_passed", summary:"…", checks:["command + result"], limitations:[]}`; optionally `status:"not_applicable"` and `notApplicableReason` for justified N/A |
@@ -120,7 +120,7 @@ For a native `{sessionID,status:"running"}` result, `execute.after` binds the ch
 
 Both paths recheck still-current artifact evidence and use the same bounded review transitions. Reset, pause, resume/ownership transfer and any Task transition invalidate outstanding bindings. After a running launch, wait for the host notification without polling; pending alone is not a failure while the child is running. Read the Task on continuation; inspect a failed/malformed/stale result and reset before retrying with a fresh child. Review verdict events are not available to the main Agent.
 
-Risk is an independent minimum, not a ceiling set by mode. Fast/balanced can use deeper tests but must not run a strict-risk implementation. Ask the user for `/strict`, cancel/close or pause the old Task as appropriate, and start a new strict Task. Runtime enforces declared strict risk at entry; correct risk classification and reclassification remain Agent duties (shell writes are not sandboxed).
+Risk is an independent property recorded on the Task (`engineeringRisk`), not a ceiling or entry gate set by mode. Fast/balanced can declare and run strict-risk work; the declaration guides verification depth and audit. When a concrete category applies, the Agent names it and its reason once, suggests `/strict` without pausing, and continues. Correct classification and reclassification remain Agent duties (shell writes are not sandboxed).
 
 Artifact evidence includes explicit relative regular files, Git HEAD and changed tracked/untracked files (excluding routine Task/session/progress memory changes from automatic collection). External services, ignored files, dependencies outside the workspace and hardware need separately reported evidence; the fingerprint is freshness, not proof of test execution. Non-Git projects require explicit coverage. Cross-worktree resume needs fresh evidence in the new workspace.
 

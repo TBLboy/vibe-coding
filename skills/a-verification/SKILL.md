@@ -36,7 +36,7 @@ Use risk-based or pairwise combinations when state space grows; name uncovered c
 
 ## Execute and assess
 
-`quick`: targeted check/read-back; `standard`: behavior plus adjacent regression, integration when boundary changes; `strict`: bound acceptance evidence and required representative environment plus independent review. Effective Policy and risk govern depth, not file count; fast/balanced may verify standard work deeply but cannot run strict-risk implementation or invoke Reviewer. All registered strict Tasks require review even for quick work; ordinary consultation without tracking needs does not. Main Agent owns reviewer gate.
+`quick`: targeted check/read-back; `standard`: behavior plus adjacent regression, integration when boundary changes; `strict`: bound acceptance evidence and required representative environment plus independent review. Effective Policy and risk govern depth, not file count; fast/balanced may verify any depth, including strict-risk work, but only a strict Session invokes the Reviewer. All registered strict Tasks require review even for quick work; ordinary consultation without tracking needs does not. Main Agent owns reviewer gate.
 
 Exploratory checks may run during implementation. For registered Tasks use `begin_verification` with explicit covered relative artifacts **before final checks** from implement (include relevant unchanged files, requirements, fixtures/harness, configs, locks). Runtime covers Git changes too; ignored/external dependencies/services/hardware need separate evidence. Digest proves freshness, not execution.
 

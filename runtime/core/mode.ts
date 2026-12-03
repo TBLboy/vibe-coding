@@ -86,7 +86,7 @@ export function renderModeInstructions(mode: Mode, sessionID?: string, facts: Se
     memoryRootLine,
     activeTaskLine,
     `Session recovery file: ${recoveryPath}`,
-    "Registered Task JSON is Runtime-owned: use vibe_task_control, never edit directly. Verify every code change to its risk floor; explain inapplicable checks and use valid alternatives. Judge risk by consequences, contracts, data/security and recovery, not file count. Stop before strict-risk implementation under fast/balanced policy; require explicit /strict and a new strict Task, not a downgrade.",
+    "Registered Task JSON is Runtime-owned: use vibe_task_control, never edit directly. Verify every code change to its risk floor; explain inapplicable checks and use valid alternatives. Judge risk by consequences, contracts, data/security and recovery, not file count. Risk is an observation, not a gate: when a concrete category applies (data structure or migration; destructive data change; auth, permission or credentials; public contract or cross-module interface; irreversible external side effect), name it once with its reason and suggest /strict, then continue under the user's instruction in the current mode; never require a mode change, a new Task or a pause to proceed, and mode alone decides whether the reviewer runs.",
     "Ordinary consultation/read-only explanation or investigation without durable tracking needs creates no Task or Reviewer call in any mode; an agreed durable engineering deliverable is not ordinary consultation.",
     "Persist future-useful facts only, not operation logs. Use exact recovery path only for resumable work/blockers; delete it and its empty directory when finished. Update progress only for durable changes.",
   ];

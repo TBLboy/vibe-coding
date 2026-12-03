@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { fingerprintArtifacts, evidenceCurrent } from "../../../core/artifact-evidence.ts";
-import { createTask, transitionTask, type Task, type TaskEvent, type ReviewFinding } from "../../../core/task-machine.ts";
+import { createTask, ENGINEERING_RISKS, transitionTask, type EngineeringRisk, type Task, type TaskEvent, type ReviewFinding } from "../../../core/task-machine.ts";
 import { validateTaskRecord } from "../../../core/task-record.ts";
 import { normalizeMode, modeStorageKey } from "../../../core/mode.ts";
 import { activeTaskStorageKey, isTaskPointer } from "../../../core/review-authorization.ts";
@@ -257,10 +257,10 @@ export function createTaskController(host: ControlHost) {
       let event: TaskEvent;
       switch (e.type) {
         case "begin_implementation": {
+          // Risk is recorded, never gated: mode alone decides whether the reviewer runs.
           const risk = string(e.risk);
-          if (!["quick", "standard", "strict"].includes(risk)) throw new Error("Invalid engineering risk");
-          if (risk === "strict" && task.policy !== "strict") throw new Error("Strict risk requires an explicit /strict and new strict Task; do not downgrade risk");
-          event = { type: e.type }; break;
+          if (!(ENGINEERING_RISKS as readonly string[]).includes(risk)) throw new Error("Invalid engineering risk");
+          event = { type: e.type, risk: risk as EngineeringRisk }; break;
         }
         case "begin_verification": {
           const workspace = await host.workspace(sessionID);

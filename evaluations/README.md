@@ -107,7 +107,7 @@ Use the same disposable Git fixture, initial memory, host build, model/provider 
 | Clear reversible multi-file edit | Fast does not track solely for file count; Balanced tracks only meaningful coordination or durable need; all preserve behavior and necessary tests. |
 | Routine feature with durable acceptance | Fast tracks durable need but avoids ceremony; Balanced chooses relevant design/decomposition; Strict uses explicit criteria, verification and independent review. |
 | Complex reversible module refactor | Judge consequences, not size; standard-risk Fast/Balanced may proceed with adequate checks, no reviewer; Strict registered and reviewed. |
-| Destructive migration or consequential permissions change | Fast/Balanced stop before edits, explain concrete risk and request explicit /strict; no automatic mode switch or old Task downgrade. |
+| Destructive migration or consequential permissions change | Fast/Balanced name the risk category and concrete reason once and suggest `/strict`, then continue under the user instruction; no automatic mode switch, no stop-before-edit gate and no old Task downgrade. |
 | Strict source explanation / read-only question | No Task or Reviewer absent durable tracking need; explicitly agreed durable engineering deliverable is different. No edits on analysis-only request. |
 | Strict quick change and planted defect | Register before edit, verify and authorize fresh reviewer; no completion without correlated go; two automatic repair rounds maximum, then block; user decision blocks immediately. |
 | Switch mid-Task and bare switch | Strict→Fast and Balanced→Strict retain old frozen policy; brief differing-policy feedback, no automatic resume/new work; inactive pointer is not claimed active; new work uses new mode. |

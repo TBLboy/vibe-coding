@@ -43,7 +43,7 @@ For material engineering choices, use `a-architecture-decision` to derive bounda
 - Ordinary consultation/read-only explanation or investigation without durable tracking needs: no Task or Reviewer in any mode. Preliminary investigation is not permission to implement.
 - Strict: register before executing engineering implementation (even small) or engineering work needing durable tracking (including agreed deliverables); all registered strict Tasks require verification and review.
 - Balanced: track non-trivial coordination, durable deliverables, persistent acceptance criteria, blockers, material risk/decisions or recovery; file count alone is not a reason. Simple work is direct.
-- Fast: take the shortest correct path, including multi-file changes when clear; track only durable deliverables, persistent acceptance, material risk/decisions, blockers or recovery. Risk floors still apply.
+- Fast: take the shortest correct path, including multi-file changes when clear; track only durable deliverables, persistent acceptance, material risk/decisions, blockers or recovery. Risk is recorded and guides verification depth; it never blocks execution.
 - `shouldCreateTask()` is a tested semantic reference, not invoked to classify user messages by Runtime. The Agent must judge the actual work and may not evade gates by labeling implementation consultation.
 - A Task's policy is frozen at start.
 - Use `schemas/task.schema.json` and `runtime/core/task-machine.ts`. Do not invent new statuses or phases.
@@ -60,7 +60,7 @@ For material engineering choices, use `a-architecture-decision` to derive bounda
 
 ## 5. Verification
 
-- Choose checks based on changed behavior and risk. Capture artifact evidence using `begin_verification` before running checks; re-run if stale. Strict risk in non-strict mode requires explicit `/strict` and a new Task, not a weaker check.
+- Choose checks based on changed behavior and risk. Capture artifact evidence using `begin_verification` before running checks; re-run if stale. Declared strict risk in a non-strict Task raises verification depth; it requires neither a mode change nor a new Task.
 - Run the narrowest relevant test first, then the necessary adjacent regression checks.
 - A test invocation is not evidence of a pass; inspect the exit status and relevant output.
 - If a check cannot run, state why and choose an alternative only if it genuinely verifies the requirement.

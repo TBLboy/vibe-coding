@@ -58,6 +58,16 @@ test("mode policy does not expose reviewer in fast or balanced", () => {
   assert.match(renderModeInstructions("strict"), /reviewer returns go/);
 });
 
+test("risk is advisory in every mode; only mode gates the reviewer", () => {
+  for (const mode of ["fast", "balanced", "strict"] as const) {
+    const text = renderModeInstructions(mode);
+    assert.match(text, /Risk is an observation, not a gate/);
+    assert.match(text, /suggest \/strict/);
+    assert.doesNotMatch(text, /Stop before strict-risk implementation/);
+    assert.doesNotMatch(text, /require explicit \/strict/);
+  }
+});
+
 test("strict instructions treat background launch as pending without inventing tool parameters", () => {
   const text = renderModeInstructions("strict");
   assert.match(text, /running result is only a launch/);
@@ -106,7 +116,8 @@ test("mode experience instructions distinguish consultation, tracking and risk w
   for (const mode of ["fast", "balanced", "strict"] as const) {
     const text = renderModeInstructions(mode);
     assert.match(text, /Ordinary consultation\/read-only explanation or investigation without durable tracking needs creates no Task or Reviewer call in any mode/);
-    assert.match(text, /Stop before strict-risk implementation under fast\/balanced policy; require explicit \/strict and a new strict Task/);
+    assert.match(text, /Risk is an observation, not a gate/);
+    assert.match(text, /suggest \/strict/);
     assert.match(text, /not file count/);
   }
   assert.match(renderModeInstructions("fast"), /even for clear multi-file work/);

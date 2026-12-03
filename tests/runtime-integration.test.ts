@@ -118,13 +118,18 @@ test("frozen policy across Session recovery and ownership handover", async t => 
   assert.equal((await h.read()).policy,"strict");
 });
 
-test("risk is a floor; nonstrict task cannot begin strict-risk implementation", async t => {
+test("risk is recorded, not gated; a balanced Task may declare strict risk", async t => {
   const h=await harness(t); await h.fresh("balanced"); await h.ctl("start");
-  assert.match(await h.step("begin_implementation",{risk:"strict"}),/explicit \/strict/);
-  assert.equal((await h.read()).phase,"prepare");
-  assert.match(await h.step("begin_implementation",{risk:"standard"}),/implement/);
+  assert.match(await h.step("begin_implementation",{risk:"strict"}),/implement/);
+  const begun=await h.read(); assert.equal(begun.phase,"implement"); assert.equal(begun.engineeringRisk,"strict"); assert.equal(begun.policy,"balanced");
   await h.step("begin_verification",{artifacts:["src.txt"]}); await h.step("verification_passed",{summary:"OK",checks:["test"]});
   assert.match(await h.ctl("close"),/closed/); assert.equal((await h.permit()).effect,"deny");
+});
+
+test("an invalid risk value still fails before any transition", async t => {
+  const h=await harness(t); await h.fresh("balanced"); await h.ctl("start");
+  assert.match(await h.step("begin_implementation",{risk:"severe"}),/Invalid engineering risk/);
+  assert.equal((await h.read()).phase,"prepare");
 });
 
 test("blocked review requires decision, repairs invalidate evidence, old tokens cannot replay", async t => {

@@ -30,6 +30,18 @@ test("balanced Task completes after verification without review", () => {
   assert.equal(completed.review, undefined);
 });
 
+test("declared risk is recorded and survives later transitions", () => {
+  const balanced = createTask({ id: "t3", title: "Risk", goal: "Record risk", doneWhen: [], policy: "balanced" });
+  const implementing = transitionTask(balanced, { type: "begin_implementation", risk: "strict" });
+  assert.equal(implementing.engineeringRisk, "strict");
+  assert.equal(implementing.policy, "balanced");
+  const verifying = transitionTask(implementing, { type: "begin_verification" });
+  assert.equal(verifying.engineeringRisk, "strict");
+  const completed = passVerification(verifying);
+  assert.equal(completed.status, "completed");
+  assert.equal(completed.engineeringRisk, "strict");
+});
+
 test("strict Task enters review after verification and cannot complete without go", () => {
   const task = createTask({ id: "t2", title: "Strict", goal: "Strict goal", doneWhen: ["criterion met"], policy: "strict" });
   const inReview = passVerification(startVerification(task));

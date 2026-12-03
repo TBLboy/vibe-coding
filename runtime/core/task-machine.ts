@@ -5,6 +5,9 @@ export type TaskStatus = "active" | "blocked" | "completed" | "cancelled";
 export type TaskPhase = "prepare" | "implement" | "verify" | "review" | "complete";
 export type VerificationStatus = "not_run" | "passed" | "failed" | "not_applicable" | "blocked";
 export type ReviewVerdict = "pending" | "go" | "conditional" | "no-go";
+/** Declared engineering risk. It guides verification depth and audit; it never gates execution. */
+export type EngineeringRisk = "quick" | "standard" | "strict";
+export const ENGINEERING_RISKS = ["quick", "standard", "strict"] as const;
 
 export interface VerificationResult {
   status: VerificationStatus;
@@ -39,6 +42,8 @@ export interface Task {
   status: TaskStatus;
   phase: TaskPhase;
   decisions: string[];
+  /** Last declared implementation risk; informational for verification depth and audit. */
+  engineeringRisk?: EngineeringRisk;
   verification: VerificationResult;
   review?: ReviewState;
   blocker?: string;
@@ -47,7 +52,7 @@ export interface Task {
 }
 
 export type TaskEvent =
-  | { type: "begin_implementation" }
+  | { type: "begin_implementation"; risk?: EngineeringRisk }
   | { type: "begin_verification"; evidence?: ArtifactEvidence }
   | { type: "invalidate_verification" }
   | { type: "record_decision"; decision: string }
@@ -146,7 +151,7 @@ export function transitionTask(task: Task, event: TaskEvent): Task {
   switch (event.type) {
     case "begin_implementation": {
       if (task.phase !== "prepare") throw new Error("Implementation can only begin from prepare");
-      return { ...task, phase: "implement", status: "active", nextAction: undefined };
+      return { ...task, phase: "implement", status: "active", nextAction: undefined, ...(event.risk ? { engineeringRisk: event.risk } : {}) };
     }
     case "begin_verification": {
       if (task.phase !== "implement") throw new Error("Verification can only begin after implementation");

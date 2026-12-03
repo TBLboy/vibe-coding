@@ -433,6 +433,8 @@ test("mode experience keeps strict execution gates and ordinary consultation bou
   assert.match(product, /A Task cannot complete until the reviewer returns `go`/);
   assert.match(product, /File count alone is not a persistence signal/);
   assert.match(agent, /not invoked to classify user messages by Runtime/);
-  assert.match(readNormalized("skills/a-engineering-landing/SKILL.md"), /Register strict implementation before edits, even for small changes/);
+  assert.match(product, /it is not a gate/);
+  assert.doesNotMatch(main, /requires stopping, explaining/);
+  assert.match(readNormalized("skills/a-engineering-landing/SKILL.md"), /In a strict Session, register implementation before edits, even for small changes/);
   assert.match(readNormalized("skills/a-verification/SKILL.md"), /All registered strict Tasks require review even for quick work/);
 });

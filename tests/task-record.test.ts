@@ -19,6 +19,12 @@ test("malformed records are rejected with specific problems", () => {
   assert.match(validateTaskRecord({ ...valid(), verification: { status: "not_applicable", summary: "", checks: [], limitations: [] } }).join(), /notApplicableReason/);
 });
 
+test("engineeringRisk is optional and validated when present", () => {
+  assert.deepEqual(validateTaskRecord(valid()), []);
+  assert.deepEqual(validateTaskRecord({ ...valid(), engineeringRisk: "strict" }), []);
+  assert.match(validateTaskRecord({ ...valid(), engineeringRisk: "severe" }).join(), /engineeringRisk/);
+});
+
 test("state-machine invariants are enforced structurally", () => {
   assert.match(validateTaskRecord({ ...valid(), policy: "strict", doneWhen: [] }).join(), /strict Tasks require/);
   assert.match(validateTaskRecord({ ...valid(), status: "blocked" }).join(), /require a blocker/);

@@ -178,7 +178,7 @@ Do not call the package release-ready until:
 - Every routed Skill carries a Chinese alias in its routing row **and** at the start of its frontmatter `description`, so a request phrased in the user's language reaches the Skill instead of being reinterpreted (regression guard for VIBE-FW-ROUTE-001).
 
 - Prompt refinement: package checks pin exactly one row for each of the 22 Skills and preserve high-impact scope qualifiers (focused online search, trivial edits, routine tests, named branch, explicit Workbench operations, local initialization discovery). The existing sync-duty test still protects the three duties. This is structural evidence only.
-- Real-model acceptance: compare old/new Main Agent in identical fresh disposable host sessions with pinned model, mode, fixtures and Skills. Observe simple edits, business constraints, root-cause investigation, design restraint, user corrections, Chinese workflow routing, strict-risk gates and honest blocked delivery. Use actual traces, diffs and checks; do not infer behavioral improvement from prompt size or a green package suite. See the delivery note for the manual A/B protocol.
+- Real-model acceptance: compare old/new Main Agent in identical fresh disposable host sessions with pinned model, mode, fixtures and Skills. Observe simple edits, business constraints, root-cause investigation, design restraint, user corrections, Chinese workflow routing, advisory risk classification and honest blocked delivery. Use actual traces, diffs and checks; do not infer behavioral improvement from prompt size or a green package suite. See the delivery note for the manual A/B protocol.
 
 ### UI design routing bundle
 
@@ -266,7 +266,7 @@ The existing L1/L2 suite remains unchanged in scope. The installer regression al
 ### Mode experience refinement
 
 - `tests/task-policy.test.ts`: ordinary consultation without durable tracking in all modes, durable signals take precedence, clear Fast work vs meaningful Balanced coordination, mandatory Strict engineering work. The helper is a semantic reference, not an automatic production classifier.
-- `tests/mode.test.ts`: effective-policy instructions for consultation, risk floor, light Fast, adaptive Balanced and non-ceremonial Strict; switch acknowledgement reflects returned frozen policy without automatic resume.
+- `tests/mode.test.ts`: effective-policy instructions for consultation, advisory risk, light Fast, adaptive Balanced and non-ceremonial Strict; switch acknowledgement reflects returned frozen policy without automatic resume. `tests/runtime-integration.test.ts` proves a balanced Task accepts and records `risk:"strict"` while reviewer authorization still requires a strict Task; `tests/task-record.test.ts` and `tests/task-machine.test.ts` cover optional `engineeringRisk` validation and persistence.
 - `tests/runtime-integration.test.ts`: actual adapter switch feedback with no pointer, same/different policy, active/inactive pointer and another Session; existing Task bytes remain unchanged. Existing Strict-to-Fast permit regression now also checks the tool's user-facing facts.
 - `tests/package-shape.test.ts`: structural alignment of product/Agent/Skill instructions, not a claim of model compliance. Real-model mode experience remains a manual release check; see `evaluations/README.md`.
 

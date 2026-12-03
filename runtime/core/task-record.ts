@@ -1,4 +1,5 @@
 import { MODES } from "./mode.ts";
+import { ENGINEERING_RISKS } from "./task-machine.ts";
 
 const TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const STATUSES = ["active", "blocked", "completed", "cancelled"] as const;
@@ -34,6 +35,7 @@ export function validateTaskRecord(value: unknown, expectedTaskID?: string): str
   if (!oneOf(STATUSES, task.status)) problems.push("status is invalid");
   if (!oneOf(PHASES, task.phase)) problems.push("phase is invalid");
   if (!isStringArray(task.decisions)) problems.push("decisions must be an array of strings");
+  if (task.engineeringRisk !== undefined && !oneOf(ENGINEERING_RISKS, task.engineeringRisk)) problems.push("engineeringRisk must be quick, standard or strict");
 
   const verification = task.verification;
   if (!verification || typeof verification !== "object") problems.push("verification object is required");
