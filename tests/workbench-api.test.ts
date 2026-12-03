@@ -46,7 +46,7 @@ test('workspace routes: connect, template changes, If-Match, tombstone, path rul
   const { workspace, key } = await h.create();
   const ws = '/api/workspaces/' + workspace.id;
   assert.equal((await h.call('/api/connect', key, { method: 'POST' })).status, 200);
-  assert.equal((await h.call(ws + '/changes?since=0', key)).json.changes.length, 6);
+  assert.equal((await h.call(ws + '/changes?since=0', key)).json.changes.length, 7);
   const doc = ws + '/documents/.vibe/docs/a.md';
   const put = await h.call(doc, key, { method: 'PUT', body: { content: 'x' }, headers: { 'if-match': '0' } });
   assert.equal(put.status, 200);

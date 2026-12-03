@@ -17,7 +17,7 @@ test("create defaults to engineering-dev and writes exactly the template files",
     assert.equal(findWorkspaceByKey(store, key)?.workspaceId, workspace.id);
     const batch = getChanges(store, { workspaceId: workspace.id, since: 0 });
     assert.deepEqual(batch.changes.map((c) => c.path).sort(), [
-      ".vibe/docs/.gitkeep", ".vibe/lessons/README.md", ".vibe/progress.md",
+      ".vibe/docs/.gitkeep", ".vibe/framework/defects.md", ".vibe/lessons/README.md", ".vibe/progress.md",
       ".vibe/requirements/README.md", ".vibe/tasks/.gitkeep", "AGENTS.md",
     ]);
     assert.ok(getDocument(store, { workspaceId: workspace.id, path: "AGENTS.md" })?.content?.includes("八荣八耻"));
