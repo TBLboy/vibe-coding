@@ -33,13 +33,13 @@ export function validateServerPath(path: unknown): PathValidation {
   return { ok: true, path };
 }
 
-/** Synced paths: AGENTS.md or anything under .vibe/, except the device-private .vibe/.sync/. */
+/** Synced paths: AGENTS.md, anything under .vibe/ except device-private .vibe/.sync/, or anything under the project skill directory .opencode/skill/. */
 export function validateSyncPath(path: unknown): PathValidation {
   const base = validateServerPath(path);
   if (!base.ok) return base;
   const p = base.path;
   if (p === "AGENTS.md") return base;
-  if (!p.startsWith(".vibe/")) return { ok: false, reason: "path must be AGENTS.md or under .vibe/" };
+  if (!p.startsWith(".vibe/") && !p.startsWith(".opencode/skill/")) return { ok: false, reason: "path must be AGENTS.md, under .vibe/ or under .opencode/skill/" };
   if (p.toLowerCase() === ".vibe/.sync" || p.toLowerCase().startsWith(".vibe/.sync/")) return { ok: false, reason: "path is device-private" };
   for (const segment of p.split('/')) {
     if (/[<>:"|?*]/u.test(segment) || /[. ]$/u.test(segment) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(segment) || /[\uD800-\uDFFF]/u.test(segment)) return { ok: false, reason: 'unsafe cross-platform segment' };
