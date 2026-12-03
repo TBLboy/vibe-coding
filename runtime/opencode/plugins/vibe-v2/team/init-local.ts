@@ -11,7 +11,7 @@ export async function initLocal(root:string,type:string):Promise<{root:string;ty
   root=await realpath(root);
   if(type!=='engineering-dev')throw new Error('unsupported workspace type');
   const pack=JSON.parse(await readFile(new URL('../../../../../shared/team-contracts/templates/engineering-dev.json',import.meta.url),'utf8'));
-  if(pack.type!==type||!Number.isSafeInteger(pack.version)||!Array.isArray(pack.files)||pack.files.length!==6||createHash('sha256').update(JSON.stringify({type:pack.type,version:pack.version,files:pack.files})).digest('hex')!==pack.sha256)throw new Error('invalid template pack');
+  if(pack.type!==type||!Number.isSafeInteger(pack.version)||!Array.isArray(pack.files)||pack.files.length===0||createHash('sha256').update(JSON.stringify({type:pack.type,version:pack.version,files:pack.files})).digest('hex')!==pack.sha256)throw new Error('invalid template pack');
   const files=pack.files as {path:string;content:string}[],seen=new Set<string>();
   for(const f of files){if(!validateSyncPath(f.path).ok||typeof f.content!=='string'||!validText(f.content)||Buffer.byteLength(f.content)>MAX_DOCUMENT_BYTES||seen.has(f.path)||[...seen].some(p=>pathsCollide(p,f.path)))throw new Error('invalid template file');seen.add(f.path);}
   const privateDir=stateDir(root);
