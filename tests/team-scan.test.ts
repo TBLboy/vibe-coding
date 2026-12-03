@@ -16,16 +16,19 @@ const put = async (root: string, rel: string, data: string | Uint8Array) => {
   await writeFile(full, data);
 };
 
-test('scope is AGENTS.md plus all files under .vibe/, any depth, sorted', async (t) => {
+test('scope is AGENTS.md plus all files under .vibe/ or .opencode/skill/, any depth, sorted', async (t) => {
   const root = await fixture(t);
   await put(root, 'AGENTS.md', 'rules');
   await put(root, '.vibe/progress.md', 'p');
   await put(root, '.vibe/lessons/a/b.md', 'l');
   await put(root, '.vibe/tasks/.gitkeep', '');
+  await put(root, '.opencode/skill/demo/SKILL.md', 'skill');
+  await put(root, '.opencode/memory/project.md', 'not synced');
+  await put(root, '.opencode/opencode.json', '{}');
   await put(root, 'src/app.ts', 'not synced');
   await put(root, 'README.md', 'not synced');
   const result = await scanSyncFiles(root);
-  assert.deepEqual(result.files, ['.vibe/lessons/a/b.md', '.vibe/progress.md', '.vibe/tasks/.gitkeep', 'AGENTS.md']);
+  assert.deepEqual(result.files, ['.opencode/skill/demo/SKILL.md', '.vibe/lessons/a/b.md', '.vibe/progress.md', '.vibe/tasks/.gitkeep', 'AGENTS.md']);
   assert.deepEqual(result.warnings, []);
 });
 

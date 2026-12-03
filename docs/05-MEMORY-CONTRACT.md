@@ -24,7 +24,7 @@ AGENTS.md                     Stable project rules and constraints
 .vibe/lessons/<id>.md          One lesson per file
 ```
 
-Workbench is the primary initializer; explicit offline initialization uses its exact published template. The engineering-dev template contains `AGENTS.md`, `.vibe/progress.md`, `.vibe/docs/.gitkeep`, `.vibe/requirements/README.md`, `.vibe/tasks/.gitkeep`, `.vibe/lessons/README.md`. No Session or Task record is fabricated. Optional records are created only when warranted. Existing logs can be imported unchanged at workspace creation. New template versions apply only to new blank initialization; never overlay, migrate or rewrite existing memory on upgrade or import.
+Workbench is the primary initializer; explicit offline initialization uses its exact published template. The engineering-dev template contains `AGENTS.md`, `.vibe/progress.md`, `.vibe/docs/.gitkeep`, `.vibe/requirements/README.md`, `.vibe/tasks/.gitkeep`, `.vibe/lessons/README.md`, `.vibe/framework/defects.md`. No Session or Task record is fabricated. Optional records are created only when warranted. Existing logs can be imported unchanged at workspace creation. New template versions apply only to new blank initialization; never overlay, migrate or rewrite existing memory on upgrade or import.
 
 ## Knowledge quality and ownership
 

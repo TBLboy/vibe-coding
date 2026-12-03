@@ -42,7 +42,7 @@ Before creating files, make these decisions (record only at the depth the curren
 2. **Check overlap:** inspect `skills/` and `runtime/opencode/agents/vibe-main.md`; extend an existing coherent capability if possible. Folder and frontmatter `name` must match, lowercase kebab-case with the chosen prefix.
 3. **Entry point:** OpenCode discovers `SKILL.md` directly; a same-named command is optional glue, not a replacement.
 4. **Routing:** infer activation only when intent is reliably identifiable, low-risk and low-cost. High-cost audits, snapshots, Skill/agent/plugin creation, credential operations, external writes, destructive or irreversible changes require explicit user intent and separate authorization where needed. For explicit-only capabilities set `metadata.routing: explicit-only` and state why. In the current managed pack, retain an explicit named trigger row with its guard (the package tests require a row for every managed Skill); explicit-only never means broad inferred activation. Changing that managed routing contract requires a separate approved decision.
-5. **Integrate:** use Chinese/user-language aliases first in both the description and the managed routing row, with the exact Skill ID and applicable qualifiers. Update the pinned list in `tests/package-shape.test.ts` for additions/removals and protect existing routes. A matched route authorizes loading the method, not its side effects.
+5. **Integrate:** use Chinese/user-language aliases first in both the description and the managed routing row, with the exact Skill ID and applicable qualifiers. Update the pinned list in `tests/package-shape.test.ts` for additions/removals and protect existing routes. A matched route authorizes loading the method, not its side effects. Project-scoped skills are not managed: they need no routing row or package test entry.
 
 ## V2 compatibility contract
 
@@ -67,6 +67,16 @@ skills/<a-or-b-kebab-case-name>/
 ```
 
 Frontmatter: `name`, trigger-focused `description`, `license`, `compatibility`, and metadata. No new third-party dependency without approval. Script paths must resolve from `${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/skills/<name>/...`; provide a test under `scripts/test_*.py` or an explicit reason it cannot be tested.
+
+## Project-scoped skills
+
+When the user asks for a capability that belongs to one project only, create it under `<project>/.opencode/skill/<id>/SKILL.md` instead of the managed pack. The host registers it only for Sessions opened in that working directory, so it cannot leak into other projects, and it syncs with the workspace through the workspace's `.opencode/skill/` path.
+
+- Choose project scope only when the capability depends on this project's conventions, data or tooling; otherwise extend the managed pack.
+- Never reuse a managed Skill ID. Check `${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/skills/<id>` before creating; if it exists, pick another name so a project copy cannot shadow framework capability.
+- Name the scope in `description` (for example `本项目的...`) so routing stays honest outside this directory.
+- Markdown and non-executable reference resources only; no scripts or dependencies in project scope.
+- Treat the content as project memory, not framework code: it is not installed, versioned or verified by the installer.
 
 ## Review and refinement
 

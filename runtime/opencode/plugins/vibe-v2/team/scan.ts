@@ -10,7 +10,7 @@ export interface ScanResult { files: string[]; warnings: string[] }
 const absolute = (root: string, rel: string): string => join(root, ...rel.split('/'));
 const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === 'ENOENT';
 
-/** Sync scope: AGENTS.md plus every regular file under .vibe/ except .vibe/.sync/. Unsyncable files are skipped with a warning; the round never aborts. */
+/** Sync scope: AGENTS.md, every regular file under .vibe/ except .vibe/.sync/, and every regular file under .opencode/skill/. Unsyncable files are skipped with a warning; the round never aborts. */
 export async function scanSyncFiles(root: string, check: () => void = () => {}): Promise<ScanResult> {
   const files: string[] = [], warnings: string[] = [];
   const consider = async (rel: string): Promise<void> => {
@@ -47,6 +47,7 @@ export async function scanSyncFiles(root: string, check: () => void = () => {}):
   };
   await consider('AGENTS.md');
   await walk('.vibe');
+  await walk('.opencode/skill');
   files.sort();
   for(const path of files)if(files.some(other=>pathsCollide(path,other)))throw new Error("case collision in local sync paths");
   return { files, warnings };

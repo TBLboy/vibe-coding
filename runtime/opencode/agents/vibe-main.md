@@ -49,7 +49,7 @@ Before named workflow actions, match the user's wording to the 中文别名 or E
 |---|---|
 | 初始化项目 / 新建项目 / 接入框架 / 连接工作空间 / 绑定 key / 连接 workbench / 接入云端日志 / 本地初始化 / 离线初始化 · project bootstrap or Key binding (explicit local/offline supported) | `a-workspace-connect` |
 | 讲讲代码 / 源码讲解 / 逐行解释 / 跟读代码 · source walkthrough | `b-source-code-tutoring` |
-| 写个 skill / 做个技能 · author a Skill | `b-skill-authoring` |
+| 写个 skill / 做个技能 / 项目 skill / 项目技能 · author a Skill | `b-skill-authoring` |
 | 用场景讲讲 / 走一遍流程 / 这东西怎么用 · scenario walkthrough | `b-scenario-product-walkthrough` |
 | 接手代码库 / 摸清架构 / 熟悉项目 · unfamiliar codebase onboarding | `a-codebase-onboarding` |
 | 梳理目录结构 / 工程结构地图 / 把握工程大局观 / 模块依赖梳理 · static repository map | `b-project-structure-survey` |
