@@ -12,6 +12,7 @@ import { listConflicts } from '../runtime/opencode/plugins/vibe-v2/team/conflict
 import { importWorkspace } from '../runtime/opencode/plugins/vibe-v2/team/import-workspace.ts';
 import { TeamClient } from '../runtime/opencode/plugins/vibe-v2/team/client.ts';
 import { clearDeviceBinding,stateDir,withStateLock,boundStateDir } from '../runtime/opencode/plugins/vibe-v2/team/device-state.ts';
+import { replaceSection } from '../runtime/core/session-memory.ts';
 
 // Real Workbench process (sibling worktree) + two independent plugin clients (V14).
 // The sibling directory was renamed to vibe-coding-workbench; accept the current name,
@@ -70,7 +71,7 @@ test('two devices converge through a real Workbench: sync, conflict, delete', { 
 
   // New remote blank initialization and the local published pack have identical bytes.
   const pack=JSON.parse(await readFile(resolve(import.meta.dirname,'../shared/team-contracts/templates/engineering-dev.json'),'utf8'));
-  assert.equal(pack.version,4);
+  assert.equal(pack.version,5);
   for(const f of pack.files)assert.equal(await A.read(f.path),f.content);
   // Cross-device knowledge transport, not an assertion about Agent retrieval behavior.
   const memory = {
@@ -78,12 +79,26 @@ test('two devices converge through a real Workbench: sync, conflict, delete', { 
     '.vibe/lessons/sync-retry.md': '# Retry\nTrigger: timeout. Cause: unknown. Prevention: check actual state.\n',
     '.vibe/requirements/sync.md': '# Sync\nStatus: active. Verify first sync separately.\n',
     '.vibe/requirements/README.md': '# Requirements\n| sync | Sync | active | 1 | - |\n',
-    '.vibe/sessions/ses_a/current-session.md': '# Recovery\nNext: verify local state.\n',
+    '.vibe/sessions/ses_a/current-session.md': '# Build Working Memory\nVerify local state; historical result is not current evidence.\n# Design Working Memory\nConfirmed business boundary.\n',
   };
   for(const [path,content] of Object.entries(memory))await A.write(path,content);
   assert.equal((await A.mirror.sync(true)).ok,true);
   assert.equal((await B.mirror.sync(true)).ok,true);
   for(const [path,content] of Object.entries(memory))assert.equal(await B.read(path),content);
+  // Different role regions still use the existing whole-file cloud conflict protocol.
+  const sessionPath='.vibe/sessions/ses_a/current-session.md';
+  const baseline=await A.read(sessionPath);
+  const buildEdit=replaceSection(baseline,'build','A build edit');
+  const designEdit=replaceSection(baseline,'design','B design edit');
+  await A.write(sessionPath,buildEdit);await B.write(sessionPath,designEdit);
+  assert.equal((await A.mirror.sync(true)).ok,true);
+  assert.equal((await B.mirror.sync(true)).conflicts,1);
+  assert.equal(await B.read(sessionPath),buildEdit,'cloud lands on original path');
+  const sessionConflict=(await listConflicts(await boundStateDir(await realpath(B.root)))).find(item=>item.path===sessionPath)!;
+  assert.equal(sessionConflict.local,designEdit,'complete local dual-role copy is preserved');
+  assert.equal((await B.mirror.resolveConflict(sessionPath,'keep_local',undefined)).status,'resolved');
+  assert.equal((await A.mirror.sync(true)).ok,true);
+  assert.equal(await A.read(sessionPath),designEdit,'explicit resolution, no automatic region merge');
   await A.remove('.vibe/sessions/ses_a/current-session.md');
   assert.equal((await A.mirror.sync(true)).ok,true);
   assert.equal((await B.mirror.sync(true)).ok,true);

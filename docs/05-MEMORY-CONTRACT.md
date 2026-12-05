@@ -14,7 +14,7 @@ A project owns exactly one `.vibe/` at its top level. Sub-directories, sub-repos
 
 ```text
 AGENTS.md                     Stable project rules and constraints
-.vibe/sessions/<session-id>/current-session.md      Recovery snapshot only when unfinished work needs it
+.vibe/sessions/<session-id>/current-session.md      Current-role working cognition; Build and Design sections
 .vibe/progress.md              Durable project-level facts
 .vibe/docs/                    Miscellaneous project documents (specs, research notes, briefs); created at initialization
 .vibe/tasks/<task-id>.json     Only when a persistent Task is warranted
@@ -61,17 +61,17 @@ Purpose: keep reusable experience (bug causes and fixes, user corrections) so th
 
 ## current-session.md
 
-Purpose: recover unfinished work for one OpenCode Session after context loss in that Session. Each Session has its own file under `.vibe/sessions/<URL-encoded-session-id>/current-session.md`; do not use one shared recovery snapshot for all Sessions.
+Purpose: retain valuable working cognition for one OpenCode Session across context loss, reopening and role changes. Each Session has one file under `.vibe/sessions/<URL-encoded-session-id>/current-session.md`, containing exactly `# Build Working Memory` followed by `# Design Working Memory`. Only a confirmed top-level Build/Design receives its current section; Reviewer, children, future/unknown or conflicting identities receive neither section. This is a normal-use contract, not a sandbox for shared native chat history.
 
-Use the exact injected recovery path, never guess by timestamps or read/write another Session's recovery directory. For a new Session or device, use the user-designated Task and relevant durable knowledge; do not adopt another Session's active pointer or mutate its snapshot. Use the existing Runtime: `resume` / `resume_blocked` for registered local work; the explicit `adopt` action for eligible synced Tasks on another device, subject to its integrity and ownership checks. Recheck workspace/evidence and do not take over work still being executed elsewhere.
+Use `vibe_session_memory` only when Runtime provides the tool and current-role region; never guess by timestamps or read/write another Session's recovery directory. `read` returns only the current role's section and its revision; `replace` submits that revision with a complete replacement body. No path, role, force, append or Session ID parameter is accepted. Another role's raw bytes are preserved. A missing file has revision `missing`; an existing empty section has a digest. Re-read after stale results; never bypass the tool to overwrite. New Sessions do not inherit another Session; use the designated Task and durable knowledge. Registered work still uses Runtime resume/adopt with ownership and evidence checks.
 
-Write/update the current Session file only when one of these is true:
+Record when losing information would materially harm the next judgment, action or efficiency:
 
-- meaningful work remains unfinished and must be resumed;
-- a blocker needs follow-up;
-- the next action depends on a fact that would otherwise be lost.
+- important intent, understanding, a confirmed/corrected decision or a disproved hypothesis becomes useful;
+- a blocker or meaningful work state changes;
+- continuation depends on a fact that would otherwise be lost.
 
-Keep only:
+Keep a current snapshot, including only useful:
 
 - current Task ID/title if one exists;
 - what is already done;
@@ -79,9 +79,13 @@ Keep only:
 - blocker, if any;
 - exact next action and the relevant file/contract references.
 
-Read back enough to resume without replaying the conversation; refresh it at meaningful interruption/checkpoint when recovery information changes, including before a known native compaction if necessary. After context loss, consult the injected root, exact current Session recovery path and registered Task, reconcile actual worktree changes, constraints, decisions, verification and next action before acting. A summary is navigation, not authority or proof of completion. Do not create a second snapshot or force writes for a trivial task. Do not copy whole documents or claims of completion unsupported by the Task.
+Save during meaningful work, including before known compaction when necessary; check for unsaved useful changes before the final reply. Do not force a write each turn or create a Task for a memory write. Distinguish facts, inference, proposals and unverified results; cite authoritative records, condense duplicates, correct errors and remove obsolete blockers. Do not record transcripts, raw sensitive outputs, credentials or model reasoning. A summary is navigation, not authority or proof of completion. Recheck latest user instructions, code and Runtime Task/evidence after recovery.
 
-When no resumable work or blocker remains, delete that Session file and its now-empty directory. Do not leave "no resumable work" stubs and do not keep a history of completed trivial Sessions; the absence of the file is the signal.
+Completion does not delete the file. Retain useful cognition; clear an obsolete own section explicitly when emptying is justified, preserving the other section. User-requested cleanup can use existing file operations; there is no TTL, index, cross-Session inheritance, new memory Skill or background summarizer. Role handoff remains the formal specification, never automatic reading of the other role's memory.
+
+The Runtime bounds each section to 8192 UTF-8 bytes and reads files up to 1 MiB. Invalid/legacy structure, encoding or oversized own sections are preserved and reported without body injection or a writable revision; no truncation or guessed ownership. Another oversized section does not block a normal section when the whole file fits. Missing/empty reads create no project file. Revision hashes bind Session ID, role and raw section; a shared device state lock serializes cooperating sync/writes, with a whole-file hash checking observed bytes. This is not a global CAS against external editors.
+
+Context assembly tries existing eligible sync first, then reads the latest local current-role section. Failed sync is marked local/unconfirmed; exact-path conflicts inject status only and block replace, including remote deletion. Cross-device conflicts remain whole-file conflicts. Local `saved` schedules the existing debounce once after unlocking; it is not proof of cloud persistence. Automatic reads never prompt or override a read deny; unavailable/ask-only authorization exposes a path/tool notice instead. Existing projects retain their rules/files until explicitly authorized migration; template v5 and its tool must be deployed together. Rollback must protect dual-section content against old completion-delete rules.
 
 ## progress.md
 
@@ -111,11 +115,11 @@ Examples assume fast/balanced unless specified; strict engineering implementatio
 |---|---|---|---|
 | One-line copy change, verified and delivered | No | No | No |
 | Small config fix, done in one turn | Usually no | No | No unless durable decision |
-| Multi-step feature with acceptance criteria | Yes in balanced/strict; fast if persistence matters | While unfinished/recoverable | When feature/milestone completes |
+| Multi-step feature with acceptance criteria | Yes in balanced/strict; fast if persistence matters | When useful cognition changes, retained after completion | When feature/milestone completes |
 | Work blocked on user decision | Yes if persistent work exists | Yes | Only if the blocker changes project-level facts |
-| Important architecture decision | If tied to ongoing work | If work remains unfinished | Yes |
+| Important architecture decision | If tied to ongoing work | When useful to current Session | Yes |
 | Ordinary failed retry followed by success | No extra record | No | No |
-| Verification reveals a material limitation | If task persists | If it affects unfinished work | Yes |
+| Verification reveals a material limitation | If task persists | If useful for subsequent judgment | Yes |
 
 ## Memory quality bar
 

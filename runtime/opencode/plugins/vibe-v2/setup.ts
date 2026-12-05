@@ -19,8 +19,11 @@ import { diffReviewWorkspace, isProtectedReviewResource, readReviewFile, searchR
 import { statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { isReviewerAgent, isImplementationSession, type AgentSessionIdentity } from "../../../core/roles.ts";
+import { createSessionMemoryTool, prepareSessionMemoryContext, MEMORY_CONTEXT_PERMISSION } from "./session-memory.ts";
+import type { TeamSetupHandle } from "./team/setup-team.ts";
 
 export async function setup(ctx: HostContext): Promise<(() => void) | undefined> {
+    let teamSetup: TeamSetupHandle | undefined;
     const hasMemoryDirectory = (candidate: string): boolean => {
       try {
         return statSync(resolve(candidate, ".vibe")).isDirectory();
@@ -210,9 +213,17 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
           catch (error) { return { content: `Rejected: ${error instanceof Error ? error.message : String(error)}` }; }
         },
       });
+      editor.add(createSessionMemoryTool(ctx, {
+        memoryRootFor,
+        scheduleSync: async (root, sessionID) => { await teamSetup?.scheduleSync(root, sessionID); },
+      }));
     });
 
     await ctx.permission.hook("evaluate", async (event) => {
+      if (event.metadata?.[MEMORY_CONTEXT_PERMISSION] === true && event.effect === "ask") {
+        event.effect = "deny";
+        event.message = "Automatic Session memory injection cannot prompt; use the memory read tool explicitly.";
+      }
       // Session rules can follow Agent rules in V2. Do not turn a Reviewer
       // into a writer or command runner through a later permission grant.
       let reviewer = isReviewerAgent(event.agent);
@@ -244,40 +255,58 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
       } catch { /* malformed, stale or failed result leaves the Task pending; main must inspect and reset explicitly */ }
     });
 
-    await ctx.session.hook("context", async (event) => {
-      // Unavailable or ambiguous identity gets shared facts only. Reconcile an
-      // already authorized review on the next confirmed Build continuation.
-      const implementation = await implementationAllowed(event.sessionID);
-      if (implementation) {
-        try { await controller.reconcile(event.sessionID); }
-        catch {
-          event.system.push({ type: "text", text: "Strict reviewer result could not be accepted. Read the active Task; inspect the host result and reset the pending review before retrying. Never submit a verdict yourself." });
-        }
-      }
-      const mode = implementation ? normalizeMode(await ctx.storage.get(modeStorageKey(event.sessionID))) : "balanced";
-      const pointer: unknown = implementation ? await ctx.storage.get(activeTaskStorageKey(event.sessionID)) : undefined;
-      const memoryRoot = await memoryRootFor(event.sessionID);
-      event.system.push({
-        type: "text",
-        text: renderModeInstructions(mode, event.sessionID, {
-          memoryRoot: memoryRoot ?? undefined,
-          activeTask: implementation && isTaskPointer(pointer) ? pointer : undefined,
-          implementation,
-        }),
-      });
-    });
-
     // Workspace tools are registered for a known project root. Unbound roots
     // do not sync or send network requests until an explicit connection.
+    let stopTeam: (() => void) | undefined;
     if(ctx.location?.directory) {
       let root=resolveMemoryRoot(await realpath(ctx.location.directory),hasMemoryDirectory);
       const canonical=ctx.location.project?.canonical;
       if(canonical&&hasMemoryDirectory(canonical))root=await realpath(canonical);
       {
         const {setupTeam}=await import("./team/setup-team.ts");
-        const stopTeam=await setupTeam(ctx,root,memoryRootFor);
-        // Return the adapter cleanup for the host integration to use.
-        if(typeof stopTeam==="function") return () => { stopTeam(); };
+        teamSetup=await setupTeam(ctx,root,memoryRootFor,{registerContext:false});
+        stopTeam=teamSetup;
       }
     }
+
+    await ctx.session.hook("context", async (event) => {
+      const contextPrefix = "[Vibe context assembly]";
+      for (let index = event.system.length - 1; index >= 0; index--) {
+        if (event.system[index].text.startsWith(contextPrefix)) event.system.splice(index, 1);
+      }
+      // Unavailable or ambiguous identity gets shared facts only. Reconcile an
+      // already authorized review on the next confirmed Build continuation.
+      let reconcileError = false;
+      if (await implementationAllowed(event.sessionID)) {
+        try { await controller.reconcile(event.sessionID); }
+        catch {
+          reconcileError = true;
+        }
+      }
+      const team = teamSetup ? await teamSetup.prepareContext(event.sessionID).catch(() => ({text:'Workbench sync state unavailable; cloud latest not confirmed.',root:'',freshness:'local; cloud latest not confirmed'})) : null;
+      // Read memory after sync; then recheck identity before rendering any role policy.
+      const identityBefore = await ctx.session.get({sessionID:event.sessionID}).catch(() => null) as AgentSessionIdentity | null;
+      const rootBefore = await memoryRootFor(event.sessionID);
+      let memoryText = await prepareSessionMemoryContext(ctx, memoryRootFor, event.sessionID, team?.root === rootBefore ? team.freshness : undefined);
+      const identityAfter = await ctx.session.get({sessionID:event.sessionID}).catch(() => null) as AgentSessionIdentity | null;
+      const memoryRoot = await memoryRootFor(event.sessionID);
+      if (identityBefore?.agent !== identityAfter?.agent || identityBefore?.parentID !== identityAfter?.parentID || rootBefore !== memoryRoot) memoryText = null;
+      let implementation = isImplementationSession(identityAfter);
+      const mode = implementation ? normalizeMode(await ctx.storage.get(modeStorageKey(event.sessionID))) : "balanced";
+      const pointer: unknown = implementation ? await ctx.storage.get(activeTaskStorageKey(event.sessionID)) : undefined;
+      const renderIdentity = await ctx.session.get({sessionID:event.sessionID}).catch(() => null) as AgentSessionIdentity | null;
+      if (renderIdentity?.agent !== identityAfter?.agent || renderIdentity?.parentID !== identityAfter?.parentID) {
+        implementation = false;
+        memoryText = null;
+      }
+      event.system.push({
+        type: "text",
+        text: [contextPrefix, renderModeInstructions(mode, event.sessionID, {
+          memoryRoot: memoryRoot ?? undefined,
+          activeTask: implementation && isTaskPointer(pointer) ? pointer : undefined,
+          implementation,
+        }), implementation && reconcileError ? "Strict reviewer result could not be accepted. Inspect the Task and host result before retrying; never submit a verdict yourself." : "", team?.text, memoryText, "[/Vibe context assembly]"].filter(Boolean).join("\n\n"),
+      });
+    });
+    if (stopTeam) return () => { stopTeam?.(); };
 }

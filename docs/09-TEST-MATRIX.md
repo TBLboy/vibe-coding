@@ -1,5 +1,13 @@
 # Test and Acceptance Matrix
 
+## Session Working Memory v1.1 coverage
+
+- `session-memory.test.ts`: fixed structure, LF/CRLF/BOM/Unicode, reserved lines including fences, byte limits and identity-bound revisions, preserving the opposite region.
+- `session-memory-integration.test.ts`: actual setup tool, missing/empty/no-change, same-Session switching, stale/delete/create EEXIST races, shared-lock busy, authorization/identity changes, malformed/invalid UTF-8/oversized/conflicted original preservation, no permission dialog from automatic ask, escaped one-block injection and preservation of other plugins. Saved-only scheduling is checked after lock release.
+- `team-mirror.test.ts`: actual setup registers one context pipeline, sync completes before selected-memory read, successful tool save reaches loopback Workbench through debounce exactly once, native/future Agent synchronization preserved.
+- Template v5: seven files, no precreated Session, source/export hash and bytes, offline init and installed artifact; completion retention and conditional role capability in rules.
+- Real 2.4.5 SDK probe in disposable project: custom action allowed; explicit read deny and automatic ask blocked; zero pending approval. Real `gpt-6.1-sol#high` saved Build/Design sections in one Session, switched back to recover Build only, and recovered the marker after native compaction/reopening (active context verified). Full paired initiative evaluation is still distinct from this prompted smoke.
+
 ## A. Pure core tests
 
 Run `npm run test:core`.
@@ -42,7 +50,7 @@ Run `npm run test:core`.
 ### Memory policy
 
 - trivial completed work writes neither current-session nor progress.
-- unfinished resumable work writes current-session.
+- useful current-role cognition, decisions and continuation changes write current-session even when the work completes.
 - blocker needing follow-up writes current-session.
 - material feature/decision/stage/limitation changes progress.
 - ordinary retries/tool operations do not trigger memory writes.
@@ -62,7 +70,7 @@ Branch scope (`feat/team-workspace-plugin`): plugin tests and the shared contrac
 - `tests/task-adopt.test.ts`: `adopt` takes an intact synced Task, voids evidence and review permits; rejects hash mismatch, untracked path, missing manifest, terminal and invalid Tasks.
 - `tests/workspace-sync-duties.test.ts`: `vibe-build` route row and sync duties, `a-workspace-connect` Skill never persists the Key, tool surface is exactly five tools.
 - `tests/roles.test.ts`: implementation privileges use an allow-list (`vibe-build` only), sync eligibility uses a top-level/non-reviewer deny-list that a future primary Agent satisfies without edits, and a child Session never carries implementation authority.
-- `tests/runtime-integration.test.ts`: a `vibe-design` Session receives the memory root and recovery path but no mode, Task, Strict or reviewer policy; its mode command is rejected before minting a token and Task control is rejected. Missing identity, conflicting caller identity and child Sessions do not grant implementation authority. Same-Session role changes retain stored mode and frozen Task policy; an authorized background review is reconciled on the next Build continuation.
+- `tests/runtime-integration.test.ts`: a `vibe-design` Session receives memory root/current-role Working Memory but no mode, Task, Strict or reviewer policy; its mode command is rejected before minting a token and Task control is rejected. Missing identity, conflicting caller identity and child Sessions do not grant implementation authority. Same-Session role changes retain stored mode and frozen Task policy; an authorized background review is reconciled on the next Build continuation.
 - `tests/team-mirror.test.ts`: production context and completed-write hooks against a loopback Workbench fixture; Design and future primary Sessions sync without role-list edits, while child Sessions cannot schedule sync and non-Build/cross-root Sessions cannot administer the workspace. Periodic fallback is disabled in this test.
 - `tests/mode.test.ts`: non-implementation context omits mode, registered Task and Strict policy.
 - `tests/package-shape.test.ts`: exact Design-9 / Build-6 / shared-7 ownership, so swapping an exclusive Skill or mislabelling a shared one fails even when the counts still match.
@@ -217,7 +225,7 @@ Do not call the package release-ready until:
 - `tests/memory-root.test.ts`: nearest-ancestor `.vibe/` wins; fresh project falls back to the start directory; POSIX and Windows roots terminate the walk.
 - `tests/task-record.test.ts`: structural schema checks and state-machine invariants (strict needs `doneWhen`, blocked needs `blocker`, cancelled needs `cancelReason`, completed ⇒ `complete`, review phase ⇒ strict + review object, `repairRounds` 0–2).
 - `tests/review-authorization.test.ts`: `canCloseTask` rejects a strict Task without an observed reviewer invocation; balanced is unaffected.
-- `tests/mode.test.ts`: Session context carries the absolute memory root, recovery path and registered Task.
+- `tests/mode.test.ts`: mode context carries the absolute memory root and registered Task; exact Session path/data is supplied only by the separate identity-authorized memory stage.
 - `tests/package-shape.test.ts`: plugin wires `resolveMemoryRoot`, `validateTaskRecord`, the review-completion marker and the gated close; sample config uses the real `plugin` key.
 - `scripts/test_vibe_v2_installer.py`: config permission bits preserved; backup dir `0700` / files `0600`; stale managed files removed only when unmodified.
 
@@ -258,13 +266,13 @@ The existing L1/L2 suite remains unchanged in scope. The installer regression al
 ## Project Memory knowledge quality refinement
 
 - Package-shape regression checks guard the installed contract reference, claim-specific authority, selective retrieval, timely canonical maintenance, Session isolation, indexed lessons and user-approved AGENTS.md. They are structural checks, not evidence of model compliance.
-- Template v4 retains the exact seven files and empty Task/Session state; Workbench tests and local-init tests check content, version, server export equality, installed bytes and refusal to overwrite existing knowledge. The real two-device Workbench test checks identical blank bytes, requirement/lesson/index and recovery transfer and recovery deletion, plus existing import/conflict regression. No sync algorithm or Task schema changes.
+- Template v5 retains the exact seven files and empty Task/Session state; Workbench tests and local-init tests check content, version, server export equality, installed bytes and refusal to overwrite existing knowledge. Two-device transport checks include user-requested Session deletion, which remains independent from automatic retention. No sync algorithm or Task schema changes.
 - Manual model acceptance: see `evaluations/README.md`, Project Memory section. No real model or cloud test is claimed by the above checks.
 
 
 ## Context efficiency (local structural and host boundaries)
 
-- `tests/mode.test.ts` checks every Session/frozen-policy pair with active and inactive pointers, exact encoded recovery path, deterministic rendering, reviewer exception, and strict gate language. `tests/runtime-integration.test.ts` also switches a live simulated adapter Session from strict to fast, checks both policy scopes, and verifies the existing strict Task can still authorize review. Existing lifecycle/permit/compacted-child rejection tests remain unchanged.
+- `tests/mode.test.ts` checks every Session/frozen-policy pair with active and inactive pointers, deterministic rendering, reviewer exception, and strict gate language. Exact encoded paths now belong to memory-stage tests. `tests/runtime-integration.test.ts` also switches a simulated adapter Session from strict to fast, checks both policy scopes, and verifies the existing strict Task can still authorize review. Existing lifecycle/permit/compacted-child rejection tests remain unchanged.
 - `tests/package-shape.test.ts` pins the role-specific V2 operating-rules footer for all 22 Skills, preserved UI-specific boundary, context/evidence guidance, native compaction recovery and unchanged compaction configuration. The installer continues to distribute current bytes without touching project memory or user model/provider configuration.
 - No automated assertion of model intelligence, token savings or provider cost. See the manual context efficiency scenarios in `evaluations/README.md`; use actual target-host usage and comparable successful outputs.
 

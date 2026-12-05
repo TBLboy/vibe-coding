@@ -16,7 +16,7 @@ An optional durable work unit created only when persistence/recovery is useful, 
 
 ### Project Memory
 
-A small set of human-readable project facts: project `AGENTS.md`, requirements, docs, indexed lessons, `.vibe/sessions/<session-id>/current-session.md`, `.vibe/progress.md`, task files when needed, and project skills under `.opencode/skill/`. It is not a transcript. Agent-owned selective retrieval and knowledge maintenance follow `05-MEMORY-CONTRACT.md`; Runtime injects identifiers and paths, not the memory contents.
+A small set of human-readable project facts: project `AGENTS.md`, requirements, docs, indexed lessons, `.vibe/sessions/<session-id>/current-session.md`, `.vibe/progress.md`, task files when needed, and project skills under `.opencode/skill/`. It is not a transcript. Agent-owned selective retrieval and knowledge maintenance follow `05-MEMORY-CONTRACT.md`; Runtime injects identifiers and paths plus the bounded current-role Session Working Memory, never all project knowledge.
 
 ## 2. Runtime boundaries
 
@@ -32,7 +32,7 @@ OpenCode Session
 Project files
   ├─ AGENTS.md
   └─ .vibe/
-       ├─ sessions/<session-id>/current-session.md (only if recovery is needed)
+       ├─ sessions/<session-id>/current-session.md (Build/Design working cognition when useful)
        ├─ progress.md          (only if durable facts changed)
        └─ tasks/<task-id>.json (only when a Task exists)
 ```
@@ -53,7 +53,7 @@ Use plain files. There is no database in V2 baseline.
 
 - Session mode and active-Task pointer: OpenCode plugin storage keyed by `sessionID`; the Task JSON remains canonical; registered lifecycle writes are Runtime-owned, with a project-scoped integrity/ownership receipt and version-bound verification.
 - Task: one JSON file per persistent Task.
-- Current session: one Session-specific Markdown recovery snapshot, written only while work needs recovery.
+- Current session: one Session-specific Markdown file, Build and Design sections; useful cognition is retained after completion. The tool updates only the active role under the sync state lock; context reads after existing sync.
 - Progress: one Markdown project-facts summary, updated only on meaningful durable changes.
 - Project rules: root `AGENTS.md`.
 

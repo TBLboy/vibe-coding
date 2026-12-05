@@ -12,11 +12,11 @@ export interface HostContext {
     prompt(input: CommandPrompt & { sessionID: string; text: string; delivery: "queue" }): Promise<unknown>;
     hook(name: "context", cb: (event: { sessionID: string; system: { type: "text"; text: string }[] }) => Promise<void>): Promise<unknown>;
   };
-  permission: { assert?(input: {sessionID: string; agent?: string; action: string; resources: string[]; save: string[]; source?: {type: "tool"; messageID: string; id: string}}): Promise<unknown>; hook(name: "evaluate", cb: (event: PermissionEvent) => Promise<void>): Promise<unknown> };
+  permission: { assert?(input: {sessionID: string; agent?: string; action: string; resources: string[]; save: string[]; metadata?: Record<string, unknown>; source?: {type: "tool"; messageID: string; id: string}}): Promise<unknown>; hook(name: "evaluate", cb: (event: PermissionEvent) => Promise<void>): Promise<unknown> };
 }
 export interface CommandPrompt { text?: string; files?: unknown[]; [key: string]: unknown }
 export interface CommandDefinition { name: string; description: string; execute(input: { sessionID: string; prompt: CommandPrompt }): Promise<void> }
 export interface ToolDefinition { name: string; description: string; input: Record<string, unknown>; execute(input: Record<string, unknown>, context: { sessionID: string; agent?: string; signal?:AbortSignal; messageID?: string; id?: string }): Promise<{ content: string }> }
-export interface PermissionEvent { action: string; resources: readonly string[]; sessionID: string; agent?: string; source?: { type: string; messageID?: string; id?: string }; effect: "allow" | "ask" | "deny"; message?: string }
+export interface PermissionEvent { action: string; resources: readonly string[]; sessionID: string; agent?: string; metadata?: Record<string, unknown>; source?: { type: string; messageID?: string; id?: string }; effect: "allow" | "ask" | "deny"; message?: string }
 
 export interface ToolAfterEvent { tool: string; sessionID: string; agent: string; messageID: string; id: string; input: unknown; status: "completed" | "error"; result?: { output?: unknown; content?: unknown; metadata?: unknown } }

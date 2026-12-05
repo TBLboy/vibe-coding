@@ -7,10 +7,16 @@ export interface MemoryChangeSignals {
   materialTechnicalDecision?: boolean;
   importantLimitationFound?: boolean;
   importantBlockerResolved?: boolean;
+  importantUnderstandingFormed?: boolean;
+  importantHypothesisRuledOut?: boolean;
+  workingMemoryChanged?: boolean;
 }
 
 export function shouldWriteCurrentSession(signals: MemoryChangeSignals): boolean {
-  return signals.unfinishedResumableWork === true || signals.blockerNeedsFollowUp === true;
+  return signals.unfinishedResumableWork === true || signals.blockerNeedsFollowUp === true
+    || signals.importantUnderstandingFormed === true || signals.importantHypothesisRuledOut === true
+    || signals.workingMemoryChanged === true || signals.materialBusinessDecision === true
+    || signals.materialTechnicalDecision === true;
 }
 
 export function shouldUpdateProgress(signals: MemoryChangeSignals): boolean {

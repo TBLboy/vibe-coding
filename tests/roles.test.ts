@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isImplementationAgent, isImplementationSession, isPrimarySession } from "../runtime/core/roles.ts";
+import { isImplementationAgent, isImplementationSession, isPrimarySession, workingMemoryRole } from "../runtime/core/roles.ts";
 
 test("implementation privileges use an allow-list, never a role guess", () => {
   assert.equal(isImplementationAgent("vibe-build"), true);
@@ -32,4 +32,17 @@ test("implementation Sessions require the allowed Agent at top level", () => {
   assert.equal(isImplementationSession({agent:"vibe-design"}, "vibe-build"), false);
   assert.equal(isImplementationSession({agent:"vibe-build"}, "vibe-design"), false);
   assert.equal(isImplementationSession({parentID:"main"}, "vibe-build"), false);
+});
+
+test("working memory requires Session identity and only accepts an agreeing tool identity", () => {
+  assert.equal(workingMemoryRole({agent:"vibe-build"}), "build");
+  assert.equal(workingMemoryRole({agent:"vibe-design"}), "design");
+  assert.equal(workingMemoryRole({agent:"vibe-design"}, "vibe-design"), "design");
+  assert.equal(workingMemoryRole({agent:"vibe-design"}, "vibe-build"), null);
+  assert.equal(workingMemoryRole({}, "vibe-design"), null);
+  assert.equal(workingMemoryRole({agent:"vibe-design", parentID:"main"}), null);
+  assert.equal(workingMemoryRole({agent:"future-primary"}), null);
+  assert.equal(workingMemoryRole({agent:"vibe-reviewer"}), null);
+  assert.equal(workingMemoryRole(undefined,"vibe-build"), null);
+  assert.equal(workingMemoryRole({agent:"vibe-build"},"vibe-build"), "build");
 });

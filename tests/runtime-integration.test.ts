@@ -85,7 +85,7 @@ test("design Session gets shared facts only and cannot change mode or register a
   h.sessions.set("design", { directory: h.root, agent: "vibe-design" });
   const text = await h.context("design");
   assert.match(text, /Project memory root/);
-  assert.match(text, /Session recovery file/);
+  assert.match(text, /Session Working Memory/);
   assert.match(text, /not the implementing Agent/);
   assert.doesNotMatch(text, /Authoritative Session mode/);
   assert.doesNotMatch(text, /New-work policy/);
@@ -109,7 +109,7 @@ test("missing Session identity never injects implementation policy or grants mod
   for (const get of [async () => undefined, async () => { throw new Error("host unavailable"); }]) {
     h.ctx.session.get = get;
     const text = await h.context("main");
-    assert.match(text, /Session recovery file/);
+    assert.doesNotMatch(text, /Session recovery file|current-session\.md/);
     assert.doesNotMatch(text, /Authoritative Session mode|New-work policy|Registered Task for this Session/);
     await assert.rejects(h.commands.get("strict")!.execute({sessionID:"main",prompt:{text:"do it"}}), /mode was not changed/);
     assert.match(await h.call("vibe_set_session_mode", {mode:"fast",token:"invalid"}), /Rejected/);

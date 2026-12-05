@@ -82,14 +82,14 @@ test("Session context carries the absolute memory root and the registered Task",
   assert.match(text, /Project memory root: \/proj/);
   assert.match(text, /Never create another \.vibe\//);
   assert.match(text, /Registered Task for this Session: t1 \(frozen policy strict, paused\/closed\)/);
-  assert.match(text, /Session recovery file: \/proj\/\.vibe\/sessions\/ses_a\/current-session\.md/);
+  assert.doesNotMatch(text, /Session recovery file:/);
   assert.match(renderModeInstructions("fast"), /No Task is registered/);
 });
 
 test("non-implementation Session context omits mode, Task and Strict policy", () => {
   const text = renderModeInstructions("strict", "ses_d", { memoryRoot: "/proj", implementation: false, activeTask: { taskID: "t1", policy: "strict", active: true } });
   assert.match(text, /Project memory root: \/proj/);
-  assert.match(text, /Session recovery file: \/proj\/\.vibe\/sessions\/ses_d\/current-session\.md/);
+  assert.doesNotMatch(text, /Session recovery file:/);
   assert.match(text, /not the implementing Agent/);
   assert.doesNotMatch(text, /Authoritative Session mode/);
   assert.doesNotMatch(text, /Registered Task/);
@@ -107,7 +107,7 @@ test("compact context distinguishes new work from a differently frozen Task", ()
         assert.equal(text, renderModeInstructions(mode, "session/one", facts));
         assert.ok(text.includes(`New-work policy (${mode}):`));
         assert.ok(text.includes(`frozen policy ${frozen}, ${active ? "active" : "paused/closed"}`));
-        assert.ok(text.includes("Session recovery file: /proj with space/.vibe/sessions/session%2Fone/current-session.md"));
+        assert.ok(!text.includes("Session recovery file:"));
         assert.ok(text.includes("vibe-reviewer follows its read-only strict review contract"));
         assert.ok(text.includes("never edit directly"));
         assert.ok(text.includes("do not register it again"));

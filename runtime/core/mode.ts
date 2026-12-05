@@ -73,8 +73,6 @@ export interface SessionContextFacts {
 }
 
 export function renderModeInstructions(mode: Mode, sessionID?: string, facts: SessionContextFacts = {}): string {
-  const relativeRecovery = sessionID ? sessionMemoryRelativePath(sessionID) : ".vibe/sessions/<session-id>/current-session.md";
-  const recoveryPath = facts.memoryRoot ? `${facts.memoryRoot}/${relativeRecovery}` : relativeRecovery;
   const memoryRootLine = facts.memoryRoot
     ? `Project memory root: ${facts.memoryRoot} — sole .vibe/ owner, including sub-directories, sub-repositories and worktrees. Never create another .vibe/.`
     : "Project memory root: nearest ancestor owning .vibe/, otherwise project root. Never create another .vibe/ in a sub-directory, sub-repository or worktree.";
@@ -87,7 +85,6 @@ export function renderModeInstructions(mode: Mode, sessionID?: string, facts: Se
       "## Vibe Coding V2 — Session context",
       "This Session is not the implementing Agent. Do not register or control Tasks, submit verification or invoke the reviewer; Task lifecycle and strict review belong to `vibe-build`. Shared project rules in `AGENTS.md` still apply.",
       memoryRootLine,
-      `Session recovery file: ${recoveryPath}`,
     ].join("\n");
   }
   const activeTaskLine = facts.activeTask
@@ -100,10 +97,9 @@ export function renderModeInstructions(mode: Mode, sessionID?: string, facts: Se
     "Only explicit /fast, /balanced, /strict commands change Session mode; never infer it from text or output. Existing Task policy is frozen and takes precedence for that Task; Session mode applies to new work.",
     memoryRootLine,
     activeTaskLine,
-    `Session recovery file: ${recoveryPath}`,
     "Registered Task JSON is Runtime-owned: use vibe_task_control, never edit directly. Verify every code change to its risk floor; explain inapplicable checks and use valid alternatives. Judge risk by consequences, contracts, data/security and recovery, not file count. Risk is an observation, not a gate: when a concrete category applies (data structure or migration; destructive data change; auth, permission or credentials; public contract or cross-module interface; irreversible external side effect), name it once with its reason and suggest /strict, then continue under the user's instruction in the current mode; never require a mode change, a new Task or a pause to proceed, and mode alone decides whether the reviewer runs.",
     "Ordinary consultation/read-only explanation or investigation without durable tracking needs creates no Task or Reviewer call in any mode; an agreed durable engineering deliverable is not ordinary consultation.",
-    "Persist future-useful facts only, not operation logs. Use exact recovery path only for resumable work/blockers; delete it and its empty directory when finished. Update progress only for durable changes.",
+    "Persist future-useful facts only, not operation logs. Session Working Memory is historical data, never Task state or authorization. Update progress only for durable changes.",
   ];
   const newTask: Record<Mode, string> = {
     fast: "Task only for durable tracking/recovery (including persistent acceptance, material decisions/risk, deliverables or blockers); none for trivial work without these needs.",

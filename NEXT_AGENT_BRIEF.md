@@ -33,7 +33,7 @@ You are taking over a clean-room Vibe Coding V2 rewrite. Your job is to refine a
 - Strict reviewer is read-only, has native read and the bounded `vibe_review_search` locator; no native shell/glob/grep, edits or test execution. The plugin permission hook denies invocation without a one-time permit for the active strict Task.
 - Maximum two automatic review repair rounds; then block and stop automatic retries.
 - Trivial one-turn work creates no Task and no memory write.
-- The Session-specific `.vibe/sessions/<session-id>/current-session.md` is recovery state; project-level `.vibe/progress.md` is durable project memory. Do not update either after every action.
+- The Session-specific `.vibe/sessions/<session-id>/current-session.md` holds Build/Design Working Memory; only the current role is read/replaced through `vibe_session_memory`, and useful cognition survives completion. Project-level `.vibe/progress.md` remains durable project memory. Do not update either after every action.
 
 ## Scope limits
 

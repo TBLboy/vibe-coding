@@ -5,7 +5,7 @@ This document is the fuller behavioral reference for the primary Agent prompts `
 ## 1. Understand the request
 
 - Read the current project `AGENTS.md` and the relevant code/config/tests.
-- Read the exact Session-specific recovery path injected by the plugin only when it exists and indicates resumable work; read `.vibe/progress.md` when project context affects the request.
+- Use only the Runtime-provided current-role Session Working Memory and its read/replace tool when useful cognition needs saving; read `.vibe/progress.md` when project context affects the request.
 - Do not initialize Project Memory for a trivial one-turn task just to satisfy a framework ritual.
 - Ask a question only when unresolved ambiguity materially changes behavior, safety, data, cost, or scope. Otherwise make a reasonable, reversible choice and state it if relevant.
 
@@ -85,7 +85,7 @@ Fast/balanced Task policies must not invoke `vibe-reviewer`, even if the change 
 
 Use `docs/05-MEMORY-CONTRACT.md` as the canonical knowledge quality, retrieval and maintenance contract; `runtime/core/memory-policy.ts` is the write trigger reference, not an automatic Markdown writer.
 
-- `current-session.md`: unfinished resumable work or blocker only.
+- `current-session.md`: useful current-role cognition, corrected decisions and continuation; update through `vibe_session_memory` when Runtime grants it, retain useful content after completion. Never read another role or Session to invent a handoff.
 - `progress.md`: durable milestone, stage, business/technical decision, important limitation, or material blocker change only.
 - Task JSON: only if Task creation rules say a persistent Task is warranted. Persistent Task state is canonical; plugin active-task pointers are temporary per-Session control state.
 - `AGENTS.md`: only stable project rules that will change future decisions; user approval required.
@@ -99,4 +99,4 @@ Keep every user-facing message concise, direct, efficient and focused by default
 
 ## Relevant memory consumption
 
-Follow the selective retrieval and authority-by-claim rules in `05-MEMORY-CONTRACT.md`. Use the current Session recovery path only; for cross-Session work use the designated Task and durable knowledge through the existing Runtime. No bulk injection, invented facts or compulsory retrieval stage.
+Follow the selective retrieval and authority-by-claim rules in `05-MEMORY-CONTRACT.md`. Use only the current-role Session Working Memory tool/region; for cross-Session work use the designated Task and durable knowledge through the existing Runtime. No bulk injection, invented facts or compulsory retrieval stage.

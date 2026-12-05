@@ -13,6 +13,8 @@ import type { HostContext, ToolDefinition, ToolAfterEvent } from '../runtime/ope
 import { setTimeout as delay } from 'node:timers/promises';
 import { listConflicts } from '../runtime/opencode/plugins/vibe-v2/team/conflicts.ts';
 import { boundStateDir } from '../runtime/opencode/plugins/vibe-v2/team/device-state.ts';
+import { setup } from '../runtime/opencode/plugins/vibe-v2/setup.ts';
+import { createSessionMemory, replaceSection } from '../runtime/core/session-memory.ts';
 
 const KEY = 'K'.repeat(32);
 
@@ -202,4 +204,34 @@ test('production sync hooks accept future primary Agents without granting worksp
   const deadline=Date.now()+6000;
   while(!h.docs.has('.vibe/docs/future.md') && Date.now()<deadline) await delay(100);
   assert.equal(h.docs.get('.vibe/docs/future.md')?.content,'future fact');
+});
+
+test('real setup syncs before memory injection and saved memory uses the existing debounce once',async t=>{
+ const h=await fixture(t),interval=process.env.VIBE_TEAM_SYNC_INTERVAL_MS;
+ process.env.VIBE_TEAM_SYNC_INTERVAL_MS='0';
+ await h.write('.vibe/progress.md','fixture');
+ const path='.vibe/sessions/main/current-session.md';
+ h.put(path,replaceSection(createSessionMemory(),'build','REMOTE_AFTER_SYNC'));
+ const tools=new Map<string,ToolDefinition>(),afterHooks:((event:ToolAfterEvent)=>Promise<void>)[]=[];
+ let contextHook!:(event:{sessionID:string;system:{type:'text';text:string}[]})=>Promise<void>,contextHooks=0;
+ const info={directory:h.root,agent:'vibe-build'};
+ const ctx:HostContext={
+  location:{directory:h.root},storage:{get:async()=>undefined,set:async()=>{},remove:async()=>{}},command:{transform:async()=>{}},
+  tool:{transform:async fn=>fn({add:tool=>{tools.set(tool.name,tool);}}),hook:async(_,fn)=>{afterHooks.push(fn);}},
+  session:{get:async()=>info,context:async()=>[],prompt:async()=>{},hook:async(_,fn)=>{contextHook=fn;contextHooks++;}},permission:{assert:async()=>{},hook:async()=>{}},
+ };
+ const stop=await setup(ctx);t.after(async()=>{stop?.();if(interval===undefined)delete process.env.VIBE_TEAM_SYNC_INTERVAL_MS;else process.env.VIBE_TEAM_SYNC_INTERVAL_MS=interval;});
+ assert.equal(contextHooks,1);
+ const event={sessionID:'main',system:[] as {type:'text';text:string}[]};await contextHook(event);
+ assert.match(event.system[0].text,/REMOTE_AFTER_SYNC/);assert.match(event.system[0].text,/synced at context preparation/);
+ const memory=tools.get('vibe_session_memory')!;
+ const read=JSON.parse((await memory.execute({action:'read'},{sessionID:'main',agent:'vibe-build'})).content);
+ const saved=JSON.parse((await memory.execute({action:'replace',expectedRevision:read.revision,content:'LOCAL_SAVED'},{sessionID:'main',agent:'vibe-build'})).content);
+ assert.equal(saved.status,'saved');
+ for(const fn of afterHooks)await fn({tool:'vibe_session_memory',sessionID:'main',agent:'vibe-build',messageID:'m',id:'x',input:{},status:'completed',result:{output:saved}});
+ await delay(2300);assert.match(h.docs.get(path)!.content!,/LOCAL_SAVED/);assert.equal(h.docs.get(path)!.version,2);
+ await contextHook(event);assert.equal(event.system.length,1);assert.match(event.system[0].text,/LOCAL_SAVED/);
+ info.agent='vibe-design';await contextHook(event);assert.doesNotMatch(event.system[0].text,/LOCAL_SAVED|Authoritative Session mode/);
+ info.agent='vibe-build';h.setArchived(true);await contextHook(event);
+ assert.match(event.system[0].text,/LOCAL_SAVED/);assert.match(event.system[0].text,/cloud latest not confirmed/);
 });

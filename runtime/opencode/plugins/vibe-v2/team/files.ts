@@ -29,8 +29,17 @@ export class SafeFiles {
     }
     return target;
   }
-  async read(relative:string):Promise<Buffer|null> {
-    try {const path=await this.path(relative);if((await lstat(path)).size>16*1024*1024)throw new Error("local file too large");return await readFile(path);}catch(error){if(missing(error))return null;throw error;}
+  async read(relative:string, limit = 16*1024*1024):Promise<Buffer|null> {
+    try {
+      const path=await this.path(relative);
+      if((await lstat(path)).size>limit)throw new Error("local file too large");
+      const handle=await open(path,"r");
+      try {
+        const chunks:Buffer[]=[];let total=0;
+        for(;;){const buffer=Buffer.alloc(Math.min(64*1024,limit+1-total));const {bytesRead}=await handle.read(buffer,0,buffer.length,null);if(!bytesRead)break;total+=bytesRead;if(total>limit)throw new Error("local file too large");chunks.push(buffer.subarray(0,bytesRead));}
+        return Buffer.concat(chunks,total);
+      } finally {await handle.close();}
+    }catch(error){if(missing(error))return null;throw error;}
   }
   async directory(relative:string):Promise<void> {
     // The guarded probe creates/validates only its parent directories, no file.

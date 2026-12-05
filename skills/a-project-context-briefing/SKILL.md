@@ -24,7 +24,7 @@ A brief gives another solver enough independent context to answer a specific que
 
 Lead with goal and exact question, then only relevant system context, expected/actual behavior, reproducible evidence, environment/constraints, prior attempts and unknowns. Adapt to the recipient's format; no compulsory seven-section document for a simple question. Check that a recipient who has not read the conversation can understand the request, distinguish facts from hypotheses, and know what response is needed.
 
-Return a standalone brief; when persistence is useful save under `.vibe/docs/briefs/<topic>.md` or the requested location. Do not paste the full brief into Project Memory. When the current role is `vibe-build`, a related Task may reference the brief through a material `record_decision` in prepare/implement; otherwise use an existing recovery note only for resumable unfinished work. Do not directly edit registered `nextAction` or create fake Task/Session records merely for a handoff. Follow the actual Runtime lifecycle.
+Return a standalone brief; when persistence is useful save under `.vibe/docs/briefs/<topic>.md` or the requested location. Do not paste the full brief into Project Memory. When the current role is `vibe-build`, a related Task may reference the brief through a material `record_decision` in prepare/implement; otherwise reference it in the current role's working memory only when useful and Runtime provides that capability. Do not directly edit registered `nextAction` or create fake Task/Session records merely for a handoff. Follow the actual Runtime lifecycle.
 
 ## V2 operating rules
 

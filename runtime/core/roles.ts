@@ -35,3 +35,14 @@ export function isImplementationSession(session: AgentSessionIdentity | null | u
     && (callerAgent === undefined || session.agent === undefined || callerAgent === session.agent)
     && isImplementationAgent(callerAgent ?? session.agent);
 }
+
+/** Working memory is narrower than implementation or sync eligibility.
+ * Session metadata must identify one of the two supported memory owners; a
+ * tool caller may add an agreeing cross-check but may not supply the identity
+ * by itself. */
+export function workingMemoryRole(session: AgentSessionIdentity | null | undefined, callerAgent?: string): "build" | "design" | null {
+  if (session == null || typeof session !== "object" || Array.isArray(session) || session.parentID) return null;
+  if (session.agent !== BUILD_AGENT && session.agent !== DESIGN_AGENT) return null;
+  if (callerAgent !== undefined && callerAgent !== session.agent) return null;
+  return session.agent === BUILD_AGENT ? "build" : "design";
+}

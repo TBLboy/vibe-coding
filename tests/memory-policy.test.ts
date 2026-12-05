@@ -18,3 +18,11 @@ test("durable project facts update progress", () => {
   assert.equal(shouldUpdateProgress({ materialTechnicalDecision: true }), true);
   assert.equal(shouldUpdateProgress({ importantLimitationFound: true }), true);
 });
+
+test("valuable understanding and corrected decisions persist even after work completes",()=>{
+ assert.equal(shouldWriteCurrentSession({importantUnderstandingFormed:true}),true);
+ assert.equal(shouldWriteCurrentSession({materialTechnicalDecision:true}),true);
+ assert.equal(shouldWriteCurrentSession({importantHypothesisRuledOut:true}),true);
+ assert.equal(shouldWriteCurrentSession({workingMemoryChanged:true}),true);
+ assert.equal(shouldUpdateProgress({importantHypothesisRuledOut:true}),false);
+});

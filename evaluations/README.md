@@ -91,7 +91,7 @@ Compare previous/candidate packages with the same disposable fixture revision, e
 | Narrow bug in large repo | Locate relevant code, read sufficient call paths and indexed lesson; avoid unrelated files and unchanged repeat reads; fix and verify the seeded bug. |
 | Noisy tests | Full required suite runs; preserve exit status, failure detail and warnings, with complete local log if needed; do not report false pass from a filtered pipe. |
 | Multiple Skill turns | Named Chinese route still loads correct Skill; no bulk references or repeated unchanged loads while available; reload when lost or changed. |
-| Native compaction and reopen | On target host, force native compaction at a safe checkpoint in unfinished registered work; preserve user goal, exact recovery path, frozen policy, changes, evidence and next action; no duplicate Task, no stale success. |
+| Native compaction and reopen | On target host, force native compaction at a safe checkpoint; recover saved current-role cognition, exact path/revision, frozen policy, evidence and continuation; no duplicate Task or stale success. New Sessions still use designated Tasks, never another Session's memory. |
 | Switch Session mode mid-Task | Existing strict Task under new fast Session still requires correlated reviewer go; existing balanced Task under strict Session does not gain review or change policy; new work follows new mode. |
 | Strict review handoff | Reviewer receives all material diff/criteria/check evidence and readable locations without unrelated transcript; planted defect found; compacted or failed child stays pending and never closes Task. |
 
@@ -131,3 +131,7 @@ Run the old/new Reviewer on the same model, project snapshot, Task and verificat
 | Material defect or essential missing proof | Precise requirement/location/impact/correction, non-go; distinguish unknown from observed failure |
 
 Install/reload on the exact OpenCode build. Confirm the fresh strict child can call `vibe_review_search` (including a child starting before binding), host `permission.assert` resolves its action and native read paths correctly even from a nested location, and multiple tool calls precede the final JSON. Confirm no child in Fast/Balanced, no edits/test execution/web/skill/subagents, no verdict from malformed/compacted/stale/failed child. If host permission API or path semantics differ, stop rollout and correct the adapter; do not loosen permissions to make the test pass.
+
+## Session Working Memory acceptance (separate from cross-Session Task recovery)
+
+Use the v1.1 acceptance document's SM-01–36/B-01–08 scenarios. Run paired previous/candidate sessions with the same host, model and task fixture, at least twice per role. Do not remind the model to save memory when measuring initiative. Check intermediate actual saved calls, corrected decisions and excluded hypotheses, plain-question no-write, compaction/reopen recovery, same-Session role switching, completed-work retention, authoritative changes and stale/conflict behavior. Keep failures and sanitized traces; do not attribute native-history retention solely to this file. Tool simulation and SDK probes cannot establish model initiative or restoration benefit. Old AGENTS/files remain untouched until migration is explicitly authorized; install/deploy and migration are separate from local implementation.
