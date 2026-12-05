@@ -69,7 +69,7 @@ Final reviewer verdict is `go`, `conditional`, or `no-go`. A `go` result has no 
 
 - Current Session mode → plugin storage.
 - Task execution state and acceptance criteria → Task JSON.
-- Current unfinished work needed for recovery → `.vibe/sessions/<session-id>/current-session.md` (Session-scoped; exact path is injected by the plugin).
+- Current Session working cognition → `.vibe/sessions/<session-id>/current-session.md` (one file, Build/Design sections; only the current role is injected as historical data). Revision hashes bind Session ID, role and raw body; missing files use `missing`.
 - Durable project milestones/decisions/limitations → `.vibe/progress.md` and project-specific source docs when appropriate.
 - Project rules → root `AGENTS.md`.
 

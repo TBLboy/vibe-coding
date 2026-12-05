@@ -4,7 +4,7 @@ export interface TemplateFile { path: string; content: string }
 export interface TemplatePack { type: string; version: number; files: TemplateFile[] }
 
 export const TYPE = "engineering-dev";
-export const VERSION = 4;
+export const VERSION = 5;
 
 const BEGIN = "<!-- VIBE-PROJECT-GENERAL:BEGIN -->";
 const END = "<!-- VIBE-PROJECT-GENERAL:END -->";

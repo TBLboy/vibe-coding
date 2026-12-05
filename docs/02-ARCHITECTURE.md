@@ -32,7 +32,7 @@ OpenCode Session
 Project files
   ├─ AGENTS.md
   └─ .vibe/
-       ├─ sessions/<session-id>/current-session.md (only if recovery is needed)
+       ├─ sessions/<session-id>/current-session.md (Build/Design working cognition when useful)
        ├─ progress.md          (only if durable facts changed)
        └─ tasks/<task-id>.json (only when a Task exists)
 ```
@@ -53,7 +53,7 @@ Use plain files. There is no database in V2 baseline.
 
 - Session mode and active-Task pointer: OpenCode plugin storage keyed by `sessionID`; the Task JSON remains canonical; registered lifecycle writes are Runtime-owned, with a project-scoped integrity/ownership receipt and version-bound verification.
 - Task: one JSON file per persistent Task.
-- Current session: one Session-specific Markdown recovery snapshot, written only while work needs recovery.
+- Current session: one Session-specific Markdown file with Build/Design Working Memory sections; only the current role is injected and useful cognition is retained after completion.
 - Progress: one Markdown project-facts summary, updated only on meaningful durable changes.
 - Project rules: root `AGENTS.md`.
 

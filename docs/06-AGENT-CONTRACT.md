@@ -5,7 +5,7 @@ This document defines the main Agent's behavioral contract. `runtime/opencode/ag
 ## 1. Understand the request
 
 - Read the current project `AGENTS.md` and the relevant code/config/tests.
-- Read the exact Session-specific recovery path injected by the plugin only when it exists and indicates resumable work; read `.vibe/progress.md` when project context affects the request.
+- Use only the Runtime-provided current-role Session Working Memory tool/region when useful cognition changes; read `.vibe/progress.md` when project context affects the request.
 - Do not initialize Project Memory for a trivial one-turn task just to satisfy a framework ritual.
 - Ask a question only when unresolved ambiguity materially changes behavior, safety, data, cost, or scope. Otherwise make a reasonable, reversible choice and state it if relevant.
 
@@ -77,7 +77,7 @@ Fast/balanced must not invoke `vibe-reviewer`, even if the change looks large. T
 
 Use `runtime/core/memory-policy.ts` as the write trigger reference.
 
-- `current-session.md`: unfinished resumable work or blocker only.
+- `current-session.md`: useful current-role cognition and continuation, updated through the memory tool and retained after completion; never infer handoff from another role or Session.
 - `progress.md`: durable milestone, stage, business/technical decision, important limitation, or material blocker change only.
 - Task JSON: only if Task creation rules say a persistent Task is warranted. Persistent Task state is canonical; plugin active-task pointers are temporary per-Session control state.
 - `AGENTS.md`: only stable project rules that will change future decisions.

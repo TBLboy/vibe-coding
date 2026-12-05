@@ -13,7 +13,7 @@ test("engineering-dev is the default and only registered type", () => {
 test("engineering-dev template creates exactly the R1 file set", () => {
   const pack = getTemplate("engineering-dev");
   assert.ok(pack);
-  assert.equal(pack.version, 4);
+  assert.equal(pack.version, 5);
   assert.deepEqual(pack.files.map((f) => f.path).sort(), [
     ".vibe/docs/.gitkeep",
     ".vibe/framework/defects.md",
@@ -45,8 +45,11 @@ test("blank knowledge guidance is selective and preserves the empty project stat
   const files = new Map(getTemplate("engineering-dev")!.files.map(f => [f.path, f.content]));
   const agents = files.get("AGENTS.md")!;
   assert.match(agents, /简单修改不做无关记忆检索/);
-  assert.match(agents, /不要求每个阶段同时写两份文件/);
-  assert.match(agents, /修改 AGENTS.md 需用户批准/);
+  assert.match(agents, /不要求同时写两份文件/);
+  assert.match(agents, /若 Runtime 为当前角色提供了会话工作记忆工具与对应区域/);
+  assert.match(agents, /工作完成后收敛记忆，不自动删除文件/);
+  assert.match(agents, /Reviewer 不写/);
+  assert.match(agents, /修改 AGENTS.md 仍需用户批准/);
   assert.match(files.get(".vibe/progress.md")!, /Maintain current facts, not an append-only diary/);
   assert.match(files.get(".vibe/progress.md")!, /Not yet established/);
   assert.match(files.get(".vibe/lessons/README.md")!, /先查索引再写/);
