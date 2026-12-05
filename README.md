@@ -2,7 +2,7 @@
 
 This branch is the API-only personal engineering log service (Node.js + SQLite V5). The companion plugin contains the OpenCode Runtime and Skills. There are no accounts, members, team tasks or web management UI. See [server guide](server/README.md) for configuration and API.
 
-Workbench is the primary initializer. Empty creation uses the engineering-dev six-file template; explicit local initialization uses the generated companion pack; existing logs can be imported atomically via `/api/workspaces/import`. Git remains independent.
+Workbench is the primary initializer. Empty creation uses the canonical engineering-dev template; explicit local initialization uses the generated companion pack; existing logs can be imported atomically via `/api/workspaces/import`. Git remains independent.
 
 ## Run locally
 
