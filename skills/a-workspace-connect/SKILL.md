@@ -30,7 +30,7 @@ shell arguments or logs; only the connector owns private credential storage. Use
   type (`engineering-dev` currently). Run the installed
   `${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/runtime/opencode/plugins/vibe-v2/team/init-local.ts`
   with Node `--experimental-strip-types` and arguments `root engineering-dev`.
-  It uses the canonical distributed six-file template without network or Key,
+  It uses the canonical distributed engineering-dev template (the Workbench-held file list) without network or Key,
   rejects an existing root/ancestor memory or binding, and never overwrites logs
   or creates fake Session/Task state. Report actual output and residual paths if
   rollback fails; stop. Do not fall back to remote creation.
@@ -99,4 +99,4 @@ to report a simple connection.
 
 ## V2 operating rules
 
-Follow project `AGENTS.md` and effective Policy (frozen policy for existing Task work). Use Runtime lifecycle events, never edit registered Task JSON. Persist only warranted Task/Project Memory facts under the injected root and exact recovery path (`docs/05-MEMORY-CONTRACT.md`). Report evidence and limits; Main Agent owns strict review.
+Follow project `AGENTS.md` and the current Agent contract. Workspace connection and synchronization operations belong to Build; Design does not operate connections or invoke Reviewer.

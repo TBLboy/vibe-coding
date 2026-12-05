@@ -37,4 +37,4 @@ Default: Markdown in the conversation, no repository or Project Memory writes. O
 
 ## V2 operating rules
 
-Follow project `AGENTS.md` and effective Policy (frozen policy for existing Task work). Use Runtime lifecycle events, never edit registered Task JSON. Persist only warranted Task/Project Memory facts under the injected root and exact recovery path (`docs/05-MEMORY-CONTRACT.md`). Report evidence and limits; Main Agent owns strict review.
+Follow project `AGENTS.md` and the current Agent contract. This shared static survey is read-only and grants no implementation, Task or review authority.

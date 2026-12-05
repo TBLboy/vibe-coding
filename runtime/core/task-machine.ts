@@ -9,6 +9,24 @@ export type ReviewVerdict = "pending" | "go" | "conditional" | "no-go";
 export type EngineeringRisk = "quick" | "standard" | "strict";
 export const ENGINEERING_RISKS = ["quick", "standard", "strict"] as const;
 
+export type VerificationScopeKind = "files" | "non_file" | "mixed";
+export interface VerificationExclusion { path: string; reason: string }
+export interface VerificationScope {
+  kind: VerificationScopeKind;
+  targets?: string[];
+  dependencies?: string[];
+  exclusions?: VerificationExclusion[];
+}
+export type NonFileCheckStatus = "not_run" | "passed" | "failed" | "blocked" | "not_applicable";
+export interface NonFileCheck {
+  name: string;
+  target: string;
+  revision: string;
+  status: NonFileCheckStatus;
+  result: string;
+  limitations: string[];
+}
+
 export interface VerificationResult {
   status: VerificationStatus;
   summary: string;
@@ -16,6 +34,7 @@ export interface VerificationResult {
   limitations: string[];
   notApplicableReason?: string;
   evidence?: ArtifactEvidence;
+  nonFileChecks?: NonFileCheck[];
 }
 
 export interface ReviewFinding {
@@ -53,11 +72,11 @@ export interface Task {
 
 export type TaskEvent =
   | { type: "begin_implementation"; risk?: EngineeringRisk }
-  | { type: "begin_verification"; evidence?: ArtifactEvidence }
+  | { type: "begin_verification"; evidence?: ArtifactEvidence; scope?: VerificationScope; nonFileChecks?: NonFileCheck[] }
   | { type: "invalidate_verification" }
   | { type: "record_decision"; decision: string }
-  | { type: "verification_passed"; status?: "passed" | "not_applicable"; summary: string; checks?: string[]; limitations?: string[]; notApplicableReason?: string }
-  | { type: "verification_failed"; summary: string; checks?: string[]; limitations?: string[] }
+  | { type: "verification_passed"; status?: "passed" | "not_applicable"; summary: string; checks?: string[]; limitations?: string[]; nonFileChecks?: NonFileCheck[]; notApplicableReason?: string }
+  | { type: "verification_failed"; summary: string; checks?: string[]; limitations?: string[]; nonFileChecks?: NonFileCheck[] }
   | { type: "review_go" }
   | { type: "review_changes_required"; verdict: "conditional" | "no-go"; findings: ReviewFinding[]; requiresUserDecision?: boolean }
   | { type: "block"; reason: string }
@@ -96,6 +115,10 @@ function assertVerificationSufficient(task: Task): void {
   }
   if (status === "not_applicable" && !task.verification.notApplicableReason?.trim()) {
     throw new Error("not_applicable verification requires a reason");
+  }
+  const checks = task.verification.nonFileChecks ?? [];
+  if (checks.some(check => !["passed", "not_applicable"].includes(check.status))) {
+    throw new Error("Verification has unfinished non-file checks");
   }
 }
 
@@ -158,7 +181,11 @@ export function transitionTask(task: Task, event: TaskEvent): Task {
       return {
         ...task,
         phase: "verify",
-        verification: { status: "not_run", summary: "", checks: [], limitations: [], ...(event.evidence ? { evidence: event.evidence } : {}) },
+        verification: {
+          status: "not_run", summary: "", checks: [], limitations: [],
+          ...(event.evidence ? { evidence: event.evidence } : {}),
+          ...(event.nonFileChecks ? { nonFileChecks: event.nonFileChecks } : {}),
+        },
       };
     }
     case "verification_failed": {
@@ -172,6 +199,7 @@ export function transitionTask(task: Task, event: TaskEvent): Task {
           summary: event.summary,
           checks: event.checks ?? [],
           limitations: event.limitations ?? [],
+          ...(event.nonFileChecks ? { nonFileChecks: event.nonFileChecks } : {}),
         },
         nextAction: "Fix the verification failure, then verify again.",
       };
@@ -179,7 +207,18 @@ export function transitionTask(task: Task, event: TaskEvent): Task {
     case "verification_passed": {
       if (task.phase !== "verify") throw new Error("Verification result requires phase=verify");
       const notApplicable = event.status === "not_applicable";
-      if (!event.summary.trim() || (!notApplicable && !event.checks?.some(check => check.trim()))) throw new Error("Verification requires a nonempty summary and checks");
+      const nonFileChecks = event.nonFileChecks ?? task.verification.nonFileChecks ?? [];
+      const planned = task.verification.nonFileChecks ?? [];
+      if (planned.length && event.nonFileChecks) {
+        const key = (check: NonFileCheck) => JSON.stringify([check.name, check.target, check.revision]);
+        const plannedKeys = planned.map(key).sort();
+        const submittedKeys = event.nonFileChecks.map(key).sort();
+        if (plannedKeys.length !== submittedKeys.length || plannedKeys.some((item, index) => item !== submittedKeys[index])) {
+          throw new Error("Non-file verification results must match the declared checks (name, target, revision)");
+        }
+      }
+      if (nonFileChecks.some(check => !["passed", "not_applicable"].includes(check.status))) throw new Error("Verification has unfinished non-file checks");
+      if (!event.summary.trim() || (!notApplicable && !event.checks?.some(check => check.trim()) && !nonFileChecks.some(check => ["passed", "not_applicable"].includes(check.status)))) throw new Error("Verification requires a nonempty summary and checks");
       if (notApplicable && !event.notApplicableReason?.trim()) {
         throw new Error("not_applicable verification requires a reason");
       }
@@ -188,6 +227,7 @@ export function transitionTask(task: Task, event: TaskEvent): Task {
         summary: event.summary,
         checks: event.checks ?? [],
         limitations: event.limitations ?? [],
+        ...(event.nonFileChecks ? { nonFileChecks: event.nonFileChecks } : task.verification.nonFileChecks ? { nonFileChecks: task.verification.nonFileChecks } : {}),
         ...(notApplicable ? { notApplicableReason: event.notApplicableReason } : {}),
         ...(task.verification.evidence ? { evidence: task.verification.evidence } : {}),
       };

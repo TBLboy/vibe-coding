@@ -24,7 +24,7 @@ async function setup(t: { after(fn: () => Promise<void>): void }, record: Record
   };
   if (!opts.noManifest) host.syncedHash = async () => (opts.hash === undefined ? sha(raw) : opts.hash);
   const controller = createTaskController(host);
-  const adopt = () => controller.control({ action: 'adopt', taskID: 't1' }, { sessionID: 's1', agent: 'vibe-main' });
+  const adopt = () => controller.control({ action: 'adopt', taskID: 't1' }, { sessionID: 's1', agent: 'vibe-build' });
   return { adopt, file, store };
 }
 

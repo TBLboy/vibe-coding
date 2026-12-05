@@ -5,7 +5,7 @@ license: MIT
 compatibility: opencode
 metadata:
   v2: true
-  routing: automatic-narrow
+  routing: explicit-only
 ---
 
 # Branch Engineering Review
@@ -190,4 +190,4 @@ The review is complete when all of these hold:
 
 ## V2 operating rules
 
-Follow project `AGENTS.md` and effective Policy (frozen policy for existing Task work). Use Runtime lifecycle events, never edit registered Task JSON. Persist only warranted Task/Project Memory facts under the injected root and exact recovery path (`docs/05-MEMORY-CONTRACT.md`). Report evidence and limits; Main Agent owns strict review.
+Follow project `AGENTS.md` and the current Agent contract. This explicitly requested branch audit is Build-side engineering work and is distinct from the strict Reviewer gate.

@@ -1,5 +1,6 @@
-import { constants, type Stats } from "node:fs";
+import { constants, readFileSync, type Stats } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { resolve, relative, isAbsolute, sep } from "node:path";
 
 // A bounded locator, not a command runner or a secret scanner. Return only
@@ -23,7 +24,7 @@ const inside = (root: string, path: string) => { const rel = relative(root, path
 export async function searchReviewWorkspace(root: string, input: Record<string, unknown>, signal?: AbortSignal, artifacts: readonly string[] = [], authorize: (paths: string[]) => Promise<void> = async () => {}) {
   const { kind, query, scope = "." } = input;
   signal?.throwIfAborted();
-  if (Object.keys(input).some(k => !["kind", "query", "scope"].includes(k)) || (kind !== "files" && kind !== "text" && kind !== "artifacts") || (query !== undefined && (typeof query !== "string" || !query.trim() || query.length > 200 || /[\x00-\x1f\x7f]/.test(query))) || (kind !== "artifacts" && typeof query !== "string") || typeof scope !== "string" || scope.length > 512 || (scope !== "." && (isAbsolute(scope) || !scope.split("/").every(safeSegment)))) throw new Error("Expected artifacts/files/text, a literal query for files/text, and a safe project-relative scope");
+  if (Object.keys(input).some(k => !["kind", "query", "scope", "path", "offset", "limit"].includes(k)) || (kind !== "files" && kind !== "text" && kind !== "artifacts" && kind !== "read") || (query !== undefined && (typeof query !== "string" || !query.trim() || query.length > 200 || /[\x00-\x1f\x7f]/.test(query))) || (kind !== "artifacts" && kind !== "read" && typeof query !== "string") || typeof scope !== "string" || scope.length > 512 || (scope !== "." && (isAbsolute(scope) || !scope.split("/").every(safeSegment)))) throw new Error("Expected artifacts/files/text/read, a literal query for files/text, and a safe project-relative scope");
   const needle = typeof query === "string" ? query : "";
   if (kind === "artifacts") {
     const safe = artifacts.filter(p => p.length <= 1024 && !isAbsolute(p) && p.split("/").every(safeSegment));
@@ -106,4 +107,63 @@ export async function searchReviewWorkspace(root: string, input: Record<string, 
   }
   signal?.throwIfAborted();
   return { kind, matches, scannedEntries: entries, skipped, truncated, note: "Literal search; protected, generated, linked, nonregular or unreadable entries may be omitted; text search also omits binary/oversized files. Read relevant files with native read. Absence is not proof of absence." };
+}
+
+export async function readReviewFile(root: string, path: string, offset = 0, limit = 2000, authorize: (paths: string[]) => Promise<void> = async () => {}) {
+  if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 2000 || isAbsolute(path) || !path.split("/").every(safeSegment)) throw new Error("Expected a safe relative read path and bounded pagination");
+  const file = resolve(root, path);
+  if (!inside(root, file) || isProtectedReviewResource(path)) throw new Error("Read path is outside the authorized review scope");
+  await authorize([path]);
+  const info = await lstat(file);
+  if (!info.isFile() || info.nlink !== 1 || await realpath(file) !== file) throw new Error("Read target is not a safe regular file");
+  if (info.size > MAX_FILE) throw new Error("Read target exceeds the 512 KiB review limit");
+  const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  let bytes: Buffer;
+  try { bytes = await handle.readFile(); } finally { await handle.close(); }
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const lines = text.split(/\r?\n/);
+  return { path, offset, limit, totalLines: lines.length, truncated: offset + limit < lines.length, nextOffset: offset + limit < lines.length ? offset + limit : undefined, lines: lines.slice(offset, offset + limit).map((line, index) => `${offset + index + 1}: ${line}`) };
+}
+
+export async function diffReviewWorkspace(root: string, paths: readonly string[], path: string | undefined, offset = 0, limit = 128 * 1024, authorize: (paths: string[]) => Promise<void> = async () => {}, targets: readonly string[] = []) {
+  if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 128 * 1024) throw new Error("Expected bounded diff pagination");
+  const selected = path ? [path] : [...paths];
+  if (!selected.length || selected.some(item => !paths.includes(item) || isAbsolute(item) || isProtectedReviewResource(item) || !item.split("/").every(safeSegment))) throw new Error("Diff path is not an authorized artifact");
+  await authorize(selected);
+  // A request must resolve to exactly one repository: its owning declared target, or the workspace root.
+  const owners = new Set(selected.map(item => targets.filter(target => item === target || item.startsWith(`${target}/`)).sort((a, b) => b.length - a.length)[0] ?? "."));
+  if (owners.size !== 1) throw new Error("Diff selection must belong to one authorized repository target");
+  const owner = [...owners][0];
+  const repoRoot = owner === "." ? root : resolve(root, owner);
+  const canonical = await realpath(repoRoot).catch(() => null);
+  if (!canonical || canonical !== repoRoot) throw new Error("Unsafe diff root");
+  const relativePaths = selected.map(item => owner === "." ? item : item.slice(owner.length + 1));
+  const git = (args: string[]) => execFileSync("git", ["-C", canonical, ...args], { encoding: "utf8", timeout: 10000, maxBuffer: 32 * 1024 * 1024, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+  let toplevel: string;
+  try { toplevel = git(["rev-parse", "--show-toplevel"]).trim(); } catch {
+    return { kind: "diff", available: false, root: owner, text: "", offset, limit, truncated: false, note: "Diff unavailable: the selected repository is not a Git checkout; provide explicit before/after material as a declared dependency." };
+  }
+  if (await realpath(toplevel) !== canonical) throw new Error("Unsafe diff root");
+  let text = "";
+  try {
+    text += git(["diff", "--no-ext-diff", "--no-textconv", "--unified=3", "--no-renames", "HEAD", "--", ...relativePaths]);
+  } catch (error) {
+    if (!(error && typeof error === "object" && "stdout" in error)) throw error;
+    text += String((error as { stdout?: string }).stdout ?? "");
+  }
+  const untracked = git(["ls-files", "--others", "--exclude-standard", "-z", "--", ...relativePaths]).split("\0").filter(Boolean);
+  for (const item of untracked) {
+    const artifact = owner === "." ? item : `${owner}/${item}`;
+    if (!selected.includes(artifact)) continue;
+    const bytes = readFileSync(resolve(canonical, item));
+    if (bytes.length > MAX_FILE) { text += `diff --git a/${artifact} b/${artifact}\n(untracked file omitted: ${bytes.length} bytes exceeds the 512 KiB review limit)\n`; continue; }
+    let content: string;
+    try { content = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { text += `diff --git a/${artifact} b/${artifact}\n(untracked binary file omitted)\n`; continue; }
+    const lines = content.split(/\r?\n/);
+    text += `diff --git a/${artifact} b/${artifact}\nnew file mode 100644\n--- /dev/null\n+++ b/${artifact}\n@@ -0,0 +1,${lines.length} @@\n` + lines.map(line => `+${line}`).join("\n") + "\n";
+  }
+  const buffer = Buffer.from(text, "utf8");
+  const page = buffer.subarray(offset, offset + limit).toString("utf8");
+  const next = offset + limit < buffer.length ? offset + limit : undefined;
+  return { kind: "diff", available: true, root: owner, base: "HEAD", paths: selected, offset, limit, truncated: next !== undefined, text: page, ...(next !== undefined ? { nextOffset: next } : {}) };
 }

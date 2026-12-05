@@ -30,6 +30,38 @@ test("balanced Task completes after verification without review", () => {
   assert.equal(completed.review, undefined);
 });
 
+test("non-file verification can pass without placeholder artifacts", () => {
+  const task = startVerification(createTask({ id: "t-non-file", title: "Remote", goal: "Check service", doneWhen: [], policy: "balanced" }));
+  const completed = transitionTask(task, {
+    type: "verification_passed",
+    summary: "Health check passed.",
+    nonFileChecks: [{ name: "health", target: "workbench", revision: "72f0aee", status: "passed", result: "HTTP 200", limitations: [] }],
+  });
+  assert.equal(completed.status, "completed");
+  assert.equal(completed.verification.nonFileChecks?.[0].status, "passed");
+  assert.throws(() => transitionTask(task, {
+    type: "verification_passed",
+    summary: "Not ready.",
+    nonFileChecks: [{ name: "health", target: "workbench", revision: "72f0aee", status: "not_run", result: "", limitations: [] }],
+  }), /unfinished/);
+});
+
+test("non-file results must match the declared checks", () => {
+  const planned = { name: "health", target: "workbench", revision: "72f0aee", status: "not_run" as const, result: "", limitations: [] };
+  const implementing = transitionTask(createTask({ id: "t-plan", title: "Remote", goal: "Check service", doneWhen: [], policy: "balanced" }), { type: "begin_implementation" });
+  const verifying = transitionTask(implementing, { type: "begin_verification", nonFileChecks: [planned] });
+  assert.throws(() => transitionTask(verifying, {
+    type: "verification_passed",
+    summary: "Checked a different revision.",
+    nonFileChecks: [{ ...planned, revision: "fffffff", status: "passed", result: "HTTP 200" }],
+  }), /must match the declared checks/);
+  assert.equal(transitionTask(verifying, {
+    type: "verification_passed",
+    summary: "Health check passed.",
+    nonFileChecks: [{ ...planned, status: "passed", result: "HTTP 200" }],
+  }).status, "completed");
+});
+
 test("declared risk is recorded and survives later transitions", () => {
   const balanced = createTask({ id: "t3", title: "Risk", goal: "Record risk", doneWhen: [], policy: "balanced" });
   const implementing = transitionTask(balanced, { type: "begin_implementation", risk: "strict" });

@@ -15,10 +15,10 @@ import {
 import { activeTaskStorageKey, isTaskPointer } from "../../../core/review-authorization.ts";
 import { resolveMemoryRoot } from "../../../core/memory-root.ts";
 import { createTaskController } from "./task-control.ts";
-import { isProtectedReviewResource, searchReviewWorkspace } from "./reviewer-search.ts";
+import { diffReviewWorkspace, isProtectedReviewResource, readReviewFile, searchReviewWorkspace } from "./reviewer-search.ts";
 import { statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { shouldEnableTeamModules } from "./team/gate.ts";
+import { isReviewerAgent, isImplementationSession, type AgentSessionIdentity } from "../../../core/roles.ts";
 
 export async function setup(ctx: HostContext): Promise<(() => void) | undefined> {
     const hasMemoryDirectory = (candidate: string): boolean => {
@@ -49,6 +49,12 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
       } catch { /* non-Git projects keep ancestor resolution */ }
       return resolveMemoryRoot(workspace, hasMemoryDirectory);
     };
+    const implementationAllowed = async (sessionID: string, callerAgent?: string): Promise<boolean> => {
+      try {
+        const identity = await ctx.session.get({ sessionID }) as AgentSessionIdentity | undefined;
+        return !!identity && isImplementationSession(identity, callerAgent);
+      } catch { return false; }
+    };
     const controller = createTaskController({
       storage: { get: key => ctx.storage.get(key), set: async (key, value) => { await ctx.storage.set(key, JSON.parse(JSON.stringify(value))); }, remove: key => ctx.storage.remove(key) },
       memoryRoot: memoryRootFor, workspace: workspaceFor,
@@ -71,6 +77,7 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
           name: mode,
           description: `Switch this Session to ${mode} mode. Optional trailing text is executed as the task.`,
           execute: async ({ sessionID, prompt }) => {
+            if (!await implementationAllowed(sessionID)) throw new Error("Session mode commands belong to vibe-build; the mode was not changed.");
             const token = randomUUID();
             await ctx.storage.set(pendingModeStorageKey(sessionID, token), { mode, token, consumed: false });
             const taskText = typeof prompt.text === "string" ? prompt.text.trim() : "";
@@ -96,7 +103,7 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
           additionalProperties: false,
         },
         execute: async (input, context) => {
-          if (context.agent !== "vibe-main") return { content: "Rejected: only vibe-main can change Session mode." };
+          if (!await implementationAllowed(context.sessionID, context.agent)) return { content: "Rejected: only a confirmed implementing Session can change Session mode." };
           const requestedMode: unknown = input.mode;
           const token = typeof input.token === "string" ? input.token : "";
           if (!isMode(requestedMode) || !token) {
@@ -123,11 +130,14 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
 
       editor.add({
         name: "vibe_review_search",
-        description: "Strict Reviewer only: inspect the Runtime verification artifact inventory (kind artifacts), locate files by literal path substring (files) or literal line match (text). Returns paths/line numbers, not content. No shell, writes or network.",
+         description: "Strict Reviewer only: inspect bounded verification artifacts, locate files/text, or read an authorized file page. No shell, writes or network.",
         input: { type: "object", properties: {
-          kind: { type: "string", enum: ["artifacts", "files", "text"] },
-          query: { type: "string", minLength: 1, maxLength: 200 },
-          scope: { type: "string", maxLength: 512, description: "Project-relative directory or file; default ." },
+           kind: { type: "string", enum: ["artifacts", "files", "text", "read", "diff"] },
+           query: { type: "string", minLength: 1, maxLength: 200 },
+           scope: { type: "string", maxLength: 512, description: "Project-relative directory or file; default ." },
+           path: { type: "string", maxLength: 1024 },
+           offset: { type: "integer", minimum: 0 },
+           limit: { type: "integer", minimum: 1, maximum: 131072 },
         }, required: ["kind"], additionalProperties: false },
         execute: async (input, context) => {
           let workspace: Awaited<ReturnType<typeof controller.reviewWorkspace>> = null;
@@ -153,21 +163,35 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
           const projectDirectory = sessionInfo.location?.project?.directory ?? (ctx.location?.directory === location ? ctx.location.project?.directory : undefined);
           const project = projectDirectory ? await realpath(projectDirectory).catch(() => null) : null;
           const assertPermission = ctx.permission.assert.bind(ctx.permission);
-          const authorizePaths = async (paths: string[]) => {
-            const external = new Set<string>(), resources = new Set<string>();
-            for (const path of paths) {
-              const absolute = resolve(workspace.root, path);
-              const internal = within(actual, absolute) || (project && dirname(project) !== project && within(project, absolute));
+           const authorizePaths = async (paths: string[]) => {
+             const external = new Set<string>(), resources = new Set<string>();
+             for (const path of paths) {
+               const memoryPath = workspace.dependencies.includes(path) ? resolve(workspace.memoryRoot, path) : resolve(workspace.root, path);
+               const absolute = memoryPath;
+               const internal = within(actual, absolute) || (project && dirname(project) !== project && within(project, absolute));
               if (!internal) external.add(slash(resolve(dirname(absolute), "*")));
               resources.add(slash(internal ? relative(actual, absolute) : absolute));
             }
             if (external.size) await assertPermission({ ...permissionContext, action: "external_directory", resources: [...external] });
-            if (resources.size) await assertPermission({ ...permissionContext, action: "read", resources: [...resources] });
+             if (resources.size) await assertPermission({ ...permissionContext, action: "read", resources: [...resources] });
             if (!await authorized()) throw new Error("Review authorization changed");
             context.signal?.throwIfAborted();
           };
           // Host permission errors propagate; no result is returned for a denied batch.
-          const result = await searchReviewWorkspace(workspace.root, input, context.signal, workspace.artifacts, authorizePaths);
+           if (input.kind === "read") {
+             if (typeof input.path !== "string" || (!workspace.artifacts.includes(input.path) && !workspace.dependencies.includes(input.path))) return { content: "Rejected: read path is not an authorized verification artifact or dependency." };
+             const readRoot = workspace.dependencies.includes(input.path as string) ? workspace.memoryRoot : workspace.root;
+             const result = await readReviewFile(readRoot, input.path as string, typeof input.offset === "number" ? input.offset : 0, typeof input.limit === "number" ? input.limit : 2000, authorizePaths);
+             if (!await authorized()) return { content: "Rejected: review authorization changed." };
+             return { content: JSON.stringify(result) };
+           }
+           if (input.kind === "diff") {
+             const selected = typeof input.path === "string" ? input.path : undefined;
+             const result = await diffReviewWorkspace(workspace.root, workspace.artifacts, selected, typeof input.offset === "number" ? input.offset : 0, typeof input.limit === "number" ? input.limit : 128 * 1024, authorizePaths, workspace.scope?.targets ?? []);
+             if (!await authorized()) return { content: "Rejected: review authorization changed." };
+             return { content: JSON.stringify({ ...result, excluded: workspace.scope?.exclusions ?? [] }) };
+           }
+           const result = await searchReviewWorkspace(workspace.root, input, context.signal, workspace.artifacts, authorizePaths);
           if (!await authorized()) return { content: "Rejected: review authorization changed." };
           return { content: JSON.stringify(result) };
         },
@@ -181,6 +205,7 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
           taskID: { type: "string", minLength: 1 }, event: { type: "object", additionalProperties: true },
         }, required: ["action", "taskID"], additionalProperties: false },
         execute: async (input, context) => {
+          if (!await implementationAllowed(context.sessionID, context.agent)) return { content: "Rejected: only a confirmed implementing Session can control Tasks." };
           try { return { content: await controller.control(input, { sessionID: context.sessionID, agent: context.agent }) }; }
           catch (error) { return { content: `Rejected: ${error instanceof Error ? error.message : String(error)}` }; }
         },
@@ -190,9 +215,9 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
     await ctx.permission.hook("evaluate", async (event) => {
       // Session rules can follow Agent rules in V2. Do not turn a Reviewer
       // into a writer or command runner through a later permission grant.
-      let reviewer = event.agent === "vibe-reviewer";
+      let reviewer = isReviewerAgent(event.agent);
       if (!event.agent) {
-        try { reviewer = (await ctx.session.get({sessionID: event.sessionID}) as {agent?: string})?.agent === "vibe-reviewer"; } catch { /* preserve host decision when identity is unavailable */ }
+        try { reviewer = isReviewerAgent((await ctx.session.get({sessionID: event.sessionID}) as AgentSessionIdentity | undefined)?.agent); } catch { /* preserve host decision when identity is unavailable */ }
       }
       if (reviewer) {
         if ((event.action !== "read" && event.action !== "vibe_review_search") || (event.action === "read" && event.resources.some(isProtectedReviewResource))) {
@@ -206,7 +231,7 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
       try {
         const source = event.source;
         const call = source?.type === "tool" && source.messageID && source.id ? { messageID: source.messageID, id: source.id } : undefined;
-        allowed = await controller.admit(event.sessionID, event.agent, call);
+        allowed = await implementationAllowed(event.sessionID, event.agent) && await controller.admit(event.sessionID, event.agent, call);
       } catch { /* fail closed */ }
       event.effect = allowed ? "allow" : "deny";
       event.message = allowed ? "One-time strict review permit consumed; verdict is not yet recorded." : "Reviewer invocation denied: no current authorized strict review.";
@@ -220,25 +245,30 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
     });
 
     await ctx.session.hook("context", async (event) => {
-      try { await controller.reconcile(event.sessionID); }
-      catch {
-        event.system.push({ type: "text", text: "Strict reviewer result could not be accepted. Read the active Task; inspect the host result and reset the pending review before retrying. Never submit a verdict yourself." });
+      // Unavailable or ambiguous identity gets shared facts only. Reconcile an
+      // already authorized review on the next confirmed Build continuation.
+      const implementation = await implementationAllowed(event.sessionID);
+      if (implementation) {
+        try { await controller.reconcile(event.sessionID); }
+        catch {
+          event.system.push({ type: "text", text: "Strict reviewer result could not be accepted. Read the active Task; inspect the host result and reset the pending review before retrying. Never submit a verdict yourself." });
+        }
       }
-      const storedMode: unknown = await ctx.storage.get(modeStorageKey(event.sessionID));
-      const mode = isMode(storedMode) ? storedMode : normalizeMode(storedMode);
-      const pointer: unknown = await ctx.storage.get(activeTaskStorageKey(event.sessionID));
+      const mode = implementation ? normalizeMode(await ctx.storage.get(modeStorageKey(event.sessionID))) : "balanced";
+      const pointer: unknown = implementation ? await ctx.storage.get(activeTaskStorageKey(event.sessionID)) : undefined;
       const memoryRoot = await memoryRootFor(event.sessionID);
       event.system.push({
         type: "text",
         text: renderModeInstructions(mode, event.sessionID, {
           memoryRoot: memoryRoot ?? undefined,
-          activeTask: isTaskPointer(pointer) ? pointer : undefined,
+          activeTask: implementation && isTaskPointer(pointer) ? pointer : undefined,
+          implementation,
         }),
       });
     });
 
-    // No binding: no team registrations, writes or network. Initial connection is
-    // an explicit local CLI operation, not a globally exposed bootstrap tool.
+    // Workspace tools are registered for a known project root. Unbound roots
+    // do not sync or send network requests until an explicit connection.
     if(ctx.location?.directory) {
       let root=resolveMemoryRoot(await realpath(ctx.location.directory),hasMemoryDirectory);
       const canonical=ctx.location.project?.canonical;
@@ -246,7 +276,7 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
       {
         const {setupTeam}=await import("./team/setup-team.ts");
         const stopTeam=await setupTeam(ctx,root,memoryRootFor);
-        // Registered only for a bound project: the timer stops if the plugin is reloaded.
+        // Return the adapter cleanup for the host integration to use.
         if(typeof stopTeam==="function") return () => { stopTeam(); };
       }
     }

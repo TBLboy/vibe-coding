@@ -25,6 +25,13 @@ test("engineeringRisk is optional and validated when present", () => {
   assert.match(validateTaskRecord({ ...valid(), engineeringRisk: "severe" }).join(), /engineeringRisk/);
 });
 
+test("non-file verification checks are structured and unfinished checks cannot pass", () => {
+  const check = { name: "health", target: "workbench", revision: "72f0aee", status: "not_run", result: "", limitations: [] };
+  assert.deepEqual(validateTaskRecord({ ...valid(), verification: { status: "not_run", summary: "", checks: [], limitations: [], nonFileChecks: [check] } }), []);
+  assert.match(validateTaskRecord({ ...valid(), verification: { status: "passed", summary: "ok", checks: [], limitations: [], nonFileChecks: [check] } }).join(), /unfinished/);
+  assert.match(validateTaskRecord({ ...valid(), verification: { status: "not_run", summary: "", checks: [], limitations: [], nonFileChecks: [{ ...check, status: "nope" }] } }).join(), /status/);
+});
+
 test("state-machine invariants are enforced structurally", () => {
   assert.match(validateTaskRecord({ ...valid(), policy: "strict", doneWhen: [] }).join(), /strict Tasks require/);
   assert.match(validateTaskRecord({ ...valid(), status: "blocked" }).join(), /require a blocker/);

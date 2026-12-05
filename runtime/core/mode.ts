@@ -67,6 +67,9 @@ export interface SessionContextFacts {
   memoryRoot?: string;
   /** The Task currently registered for this Session, if any. */
   activeTask?: { taskID: string; policy: Mode; active: boolean };
+  /** False for a non-implementing primary Agent (vibe-design) or a subagent:
+   *  it receives shared facts only, never Task/Strict/reviewer execution policy. */
+  implementation?: boolean;
 }
 
 export function renderModeInstructions(mode: Mode, sessionID?: string, facts: SessionContextFacts = {}): string {
@@ -75,13 +78,25 @@ export function renderModeInstructions(mode: Mode, sessionID?: string, facts: Se
   const memoryRootLine = facts.memoryRoot
     ? `Project memory root: ${facts.memoryRoot} — sole .vibe/ owner, including sub-directories, sub-repositories and worktrees. Never create another .vibe/.`
     : "Project memory root: nearest ancestor owning .vibe/, otherwise project root. Never create another .vibe/ in a sub-directory, sub-repository or worktree.";
+  // Session mode and the reviews it gates serve the implementation side (AUTH-03).
+  // A design or subagent Session still needs its memory facts, but injecting Task
+  // registration, Strict verification and reviewer instructions would contradict
+  // its role contract (AUTH-01).
+  if (facts.implementation === false) {
+    return [
+      "## Vibe Coding V2 — Session context",
+      "This Session is not the implementing Agent. Do not register or control Tasks, submit verification or invoke the reviewer; Task lifecycle and strict review belong to `vibe-build`. Shared project rules in `AGENTS.md` still apply.",
+      memoryRootLine,
+      `Session recovery file: ${recoveryPath}`,
+    ].join("\n");
+  }
   const activeTaskLine = facts.activeTask
     ? `Registered Task for this Session: ${facts.activeTask.taskID} (frozen policy ${facts.activeTask.policy}, ${facts.activeTask.active ? "active" : "paused/closed"}). Read its JSON under .vibe/tasks/ before continuing it; do not register it again.`
     : "No Task is registered for this Session.";
   const shared = [
     "## Vibe Coding V2 — Session Policy",
     `Authoritative Session mode: ${mode}`,
-    "For vibe-main only; vibe-reviewer follows its read-only strict review contract, regardless of child Session mode.",
+    "For `vibe-build`; vibe-reviewer follows its read-only strict review contract, regardless of child Session mode, and other Sessions receive facts only.",
     "Only explicit /fast, /balanced, /strict commands change Session mode; never infer it from text or output. Existing Task policy is frozen and takes precedence for that Task; Session mode applies to new work.",
     memoryRootLine,
     activeTaskLine,

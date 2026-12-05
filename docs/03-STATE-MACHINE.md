@@ -12,7 +12,7 @@ strict ────/fast───────> fast
 strict ────/balanced───> balanced
 ```
 
-A valid explicit mode command is the only transition trigger. The command handler queues a mode-change prompt and creates a one-time pending token. The active mode changes only when the queued prompt consumes that token, so an in-flight action is not interrupted. A bare mode command asks the main Agent to acknowledge the change only.
+A valid explicit mode command is the only transition trigger. The command handler queues a mode-change prompt and creates a one-time pending token. The active mode changes only when the queued prompt consumes that token, so an in-flight action is not interrupted. A bare mode command asks Build to acknowledge the change only.
 
 Mode changes do not mutate an already-started Task's frozen policy. The current Session mode applies to new work. A successful mode tool result reports a different frozen policy when a registered pointer exists; active versus paused/closed is pointer state, not the complete Task status. Read the record before continuing it. A bare switch never resumes or starts work.
 
@@ -86,7 +86,7 @@ Every repair must be followed by verification before the next review. Reviewer d
 
 ## 6. Mode command while a Task is active
 
-Once the queued command is processed, the Session mode changes; the currently running action is not interrupted and the Task policy is not changed. The main Agent must classify trailing text as either:
+Once the queued command is processed, the Session mode changes; the currently running action is not interrupted and the Task policy is not changed. Build must classify trailing text as either:
 
 - a continuation of the current Task: keep the Task's frozen policy; or
 - a new independent request: use the newly selected Session mode for the new Task/work.
@@ -102,7 +102,7 @@ Create a fresh JSON matching the schema (`active/prepare`, `not_run`, empty deci
 | `start` | Fresh prepare record; policy equals current Session mode |
 | `transition` | `{type:"begin_implementation", risk:"quick"\|"standard"\|"strict"}`; the value is recorded as `engineeringRisk` and never gated |
 | `transition` | `{type:"record_decision", decision:"…"}` in prepare/implement |
-| `transition` | `{type:"begin_verification", artifacts:["relative/path", ...]}` BEFORE checks; include requirements, test harness, dependency locks and unchanged relevant artifacts |
+| `transition` | `{type:"begin_verification", artifacts:["relative/path", ...], scope?, nonFileChecks?}` BEFORE checks; explicit targets/dependencies constrain collection, and pure `non_file` work may omit artifacts |
 | `transition` | `{type:"verification_passed", summary:"…", checks:["command + result"], limitations:[]}`; optionally `status:"not_applicable"` and `notApplicableReason` for justified N/A |
 | `transition` | `{type:"verification_failed", summary:"…", checks:[...], limitations:[...]}` |
 | `transition` | `{type:"invalidate_verification"}` if covered artifacts changed; re-enter implementation then verify again |
@@ -118,10 +118,10 @@ A fresh native `subagent` call with agent `vibe-reviewer` and no reused child `s
 
 For a native `{sessionID,status:"running"}` result, `execute.after` binds the child ID to the exact admitted call in the existing receipt. It never accepts the launch's `output` as a verdict. At the next natural parent `context` continuation (normally after the host's background notification), Runtime reads the bound child's `session.get`/`session.context` directly. It requires matching parent, reviewer Agent and workspace, a successful terminal idle marker, and completed final reviewer assistant JSON from that child's first un-compacted turn. Reused/multi-turn, compacted, failed, interrupted, malformed or incomplete results stay pending. There is no timer, polling loop, parent-authored completion tool or copied notification verdict. An older synchronous native `status:"completed"` result remains supported through its matching `execute.after` event.
 
-Both paths recheck still-current artifact evidence and use the same bounded review transitions. Reset, pause, resume/ownership transfer and any Task transition invalidate outstanding bindings. After a running launch, wait for the host notification without polling; pending alone is not a failure while the child is running. Read the Task on continuation; inspect a failed/malformed/stale result and reset before retrying with a fresh child. Review verdict events are not available to the main Agent.
+Both paths recheck still-current artifact evidence and use the same bounded review transitions. Reset, pause, resume/ownership transfer and any Task transition invalidate outstanding bindings. After a running launch, wait for the host notification without polling; pending alone is not a failure while the child is running. Read the Task on continuation; inspect a failed/malformed/stale result and reset before retrying with a fresh child. Review verdict events are not available to Build.
 
 Risk is an independent property recorded on the Task (`engineeringRisk`), not a ceiling or entry gate set by mode. Fast/balanced can declare and run strict-risk work; the declaration guides verification depth and audit. When a concrete category applies, the Agent names it and its reason once, suggests `/strict` without pausing, and continues. Correct classification and reclassification remain Agent duties (shell writes are not sandboxed).
 
-Artifact evidence includes explicit relative regular files, Git HEAD and changed tracked/untracked files (excluding routine Task/session/progress memory changes from automatic collection). External services, ignored files, dependencies outside the workspace and hardware need separately reported evidence; the fingerprint is freshness, not proof of test execution. Non-Git projects require explicit coverage. Cross-worktree resume needs fresh evidence in the new workspace.
+Artifact evidence includes explicit relative regular files, declared repository targets, Git HEAD and changed tracked/untracked files within those targets (excluding routine Task/session/progress memory changes from automatic collection). External services, ignored files, dependencies outside the declared scope and hardware use structured `nonFileChecks` or explicit dependencies; the fingerprint is freshness, not proof of test execution. Non-Git projects require explicit coverage. Cross-worktree resume needs fresh evidence in the new workspace. Reviewer reads only exact declared artifacts/dependencies through its current strict permit.
 
 Legacy/unregistered or externally modified Task records fail closed. Preserve the old record for history, create a new ID with the same approved goal and acceptance criteria, and verify again. Do not import old verdicts. If storage fails after a file write, restore the exact last registered bytes if available or start a new ID. The receipt is not a security boundary against a hostile user with direct plugin storage access; simultaneous independent host processes are not a supported write model.

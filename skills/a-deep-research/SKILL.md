@@ -27,8 +27,8 @@ Choose a quick scan for orientation or a bounded implementation question; standa
 
 Lead with recommendation and reasons, supporting sources and applicability, alternatives and trade-offs, key uncertainties, fallback/reversal conditions, and the smallest next validation action. A quick scan can be a few paragraphs; a durable decision report may be saved to `.vibe/docs/` when useful. Cite material external claims near the conclusion they support; avoid unsupported certainty.
 
-A recommendation is not approval to implement or deploy. When an authorized choice affects registered work, use Runtime `record_decision` in prepare/implement; follow `docs/03-STATE-MACHINE.md` and the registered-criteria supersession rule in `docs/06-AGENT-CONTRACT.md` where applicable. Record durable project decisions in `.vibe/progress.md` as warranted; do not directly edit Task fields or create a Task merely to hold research notes.
+A recommendation is not approval to implement or deploy. Record durable project decisions in `.vibe/progress.md` as warranted; implementation-side lifecycle changes belong to `vibe-build`. Do not directly edit Task fields or create a Task merely to hold research notes.
 
 ## V2 operating rules
 
-Follow project `AGENTS.md` and effective Policy (frozen policy for existing Task work). Use Runtime lifecycle events, never edit registered Task JSON. Persist only warranted Task/Project Memory facts under the injected root and exact recovery path (`docs/05-MEMORY-CONTRACT.md`). Report evidence and limits; Main Agent owns strict review.
+Follow project `AGENTS.md` and the current Agent contract. Research informs the current role's decision; it does not grant implementation, Task or review authority.

@@ -86,6 +86,17 @@ test("Session context carries the absolute memory root and the registered Task",
   assert.match(renderModeInstructions("fast"), /No Task is registered/);
 });
 
+test("non-implementation Session context omits mode, Task and Strict policy", () => {
+  const text = renderModeInstructions("strict", "ses_d", { memoryRoot: "/proj", implementation: false, activeTask: { taskID: "t1", policy: "strict", active: true } });
+  assert.match(text, /Project memory root: \/proj/);
+  assert.match(text, /Session recovery file: \/proj\/\.vibe\/sessions\/ses_d\/current-session\.md/);
+  assert.match(text, /not the implementing Agent/);
+  assert.doesNotMatch(text, /Authoritative Session mode/);
+  assert.doesNotMatch(text, /Registered Task/);
+  assert.doesNotMatch(text, /New-work policy/);
+  assert.doesNotMatch(text, /reviewer returns go/);
+});
+
 
 test("compact context distinguishes new work from a differently frozen Task", () => {
   for (const mode of ["fast", "balanced", "strict"] as const) {

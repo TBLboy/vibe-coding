@@ -34,14 +34,14 @@ Start with relevant project-level AGENTS.md rules and active baselines (use `.vi
 | `traceability-gap` | alignment possible, evidence/reference insufficient |
 | `conflict` | authoritative sources disagree; cannot resolve independently |
 
-Rank by business impact and evidence confidence, not file count. Separate findings from dispositions. A local reversible or B recoverable defect may be fixed **only when implementation is authorized**, risk/Policy permit it and scope is controlled; use `a-engineering-landing` and verify. Record B decisions via Runtime `record_decision` or durable progress. C semantics, public interfaces, safety, data, cost or irreversible changes require user approval; present one focused question, recommendation and impact. Supersede stale requirements only through baseline change control. Missing evidence is not automatic proof of a defect.
+Rank by business impact and evidence confidence, not file count. Separate findings from dispositions. A local reversible or B recoverable defect may be fixed **only when implementation is authorized and the current role owns implementation**; otherwise hand it to `vibe-build`, which uses `a-engineering-landing` and verifies. Record B decisions in durable progress. C semantics, public interfaces, safety, data, cost or irreversible changes require user approval; present one focused question, recommendation and impact. Supersede stale requirements only through baseline change control. Missing evidence is not automatic proof of a defect.
 
 ## Output and completion
 
-For each finding give type, severity, confidence, affected rule, code/test/evidence, recommendation, authority, status and actual resolution. Small audits can use concise inline rows. Durable findings go to appropriate existing memory; authorized repairs use normal Task lifecycle and verification, blocking findings use `block` and recovery note as needed. Follow-up work stays a plan until Task policy warrants starting it. Never modify registered Task JSON or active baseline rules directly.
+For each finding give type, severity, confidence, affected rule, code/test/evidence, recommendation, authority, status and actual resolution. Small audits can use concise inline rows. Durable findings go to appropriate existing memory; authorized repairs are handed to `vibe-build` and use the normal Task lifecycle and verification, while blocking findings are reported to the user with a recovery note. Follow-up work stays a plan until the implementing role decides to start it. Never modify registered Task JSON or active baseline rules directly.
 
 Audit complete means in-scope rules have implementation and evidence dispositions, material undocumented behavior is classified, conflicts/unknowns and owners of remaining work are explicit, and resolved findings have current evidence. Audit completion does not mean every finding is fixed or product acceptance achieved.
 
 ## V2 operating rules
 
-Follow project `AGENTS.md` and effective Policy (frozen policy for existing Task work). Use Runtime lifecycle events, never edit registered Task JSON. Persist only warranted Task/Project Memory facts under the injected root and exact recovery path (`docs/05-MEMORY-CONTRACT.md`). Report evidence and limits; Main Agent owns strict review.
+Follow project `AGENTS.md` and the current Agent contract. Design owns decisions and documents; Build owns implementation, verification and the existing strict review gate. This Skill is audit-only unless the user separately authorizes implementation.

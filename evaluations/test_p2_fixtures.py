@@ -8,7 +8,7 @@ from prepare_p2 import prepare, ROOT
 
 class FixtureTests(unittest.TestCase):
     def test_all_materialized_cases_have_green_baselines(self):
-        cases = json.loads((ROOT / 'cases.json').read_text())
+        cases = json.loads((ROOT / 'cases.json').read_text(encoding='utf-8'))
         materialized = [c for c in cases if 'fixture' in c]
         self.assertGreaterEqual(len(materialized), 6)
         with tempfile.TemporaryDirectory() as temp:

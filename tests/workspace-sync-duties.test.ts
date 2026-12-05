@@ -4,17 +4,17 @@ import { readFileSync } from 'node:fs';
 
 const read = (p: string): string => readFileSync(new URL('../' + p, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
-test('vibe-main carries the connect route and the three sync duties, kept short', () => {
-  const main = read('runtime/opencode/agents/vibe-main.md');
+test('vibe-build carries the connect route and the three sync duties, kept short', () => {
+  const main = read('runtime/opencode/agents/vibe-build.md');
   const row = main.split('\n').find((l) => l.includes('`a-workspace-connect`'));
   assert.ok(row, 'routing row present');
   assert.match(row!, /连接工作空间/);
-  const section = main.split('## 工作空间同步职责')[1];
+  const section = main.split('## Workspace sync duties')[1];
   assert.ok(section, 'sync duties section present');
   assert.match(section, /a-workspace-connect/);
   assert.match(section, /workspace_resolve_conflict/);
-  assert.match(section, /只提示一次/);
-  assert.match(section, /不要自行取舍/);
+  assert.match(section, /once/);
+  assert.match(section, /do not choose/);
   assert.ok(section.trim().split('\n').filter((l) => l.trim()).length <= 6, 'at most 6 lines');
 });
 

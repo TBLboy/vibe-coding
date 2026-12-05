@@ -40,7 +40,7 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(installed["mcp"], original["mcp"])
             self.assertIn("user-plugin", installed["plugin"])
             self.assertIn(installer.PLUGIN_SPEC, installed["plugin"])
-            self.assertEqual(installed["default_agent"], "vibe-main")
+            self.assertEqual(installed["default_agent"], "vibe-build")
             self.assertTrue(installed["agents"]["plan"]["disabled"])
             for agent_id in ("build", "general", "explore"):
                 self.assertTrue(installed["agents"][agent_id]["hidden"], agent_id)
@@ -78,7 +78,7 @@ class InstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary) / "opencode"
             installer.install(ROOT, home)
-            changed = home / "agents" / "vibe-main.md"
+            changed = home / "agents" / "vibe-build.md"
             changed.write_text("user change", encoding="utf-8")
             installer.uninstall(home)
             self.assertTrue(changed.exists())
@@ -98,7 +98,7 @@ class InstallerTests(unittest.TestCase):
     def test_install_refuses_unowned_or_modified_agent(self):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary) / "opencode"
-            agent = home / "agents" / "vibe-main.md"
+            agent = home / "agents" / "vibe-build.md"
             agent.parent.mkdir(parents=True)
             agent.write_text("user original", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "unowned or user-modified"):

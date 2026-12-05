@@ -14,7 +14,7 @@ Value: one of `fast`, `balanced`, `strict`. Missing/invalid values mean `balance
 
 The plugin stores a minimal active Task ID keyed by OpenCode `sessionID`. This pointer is not a second Task record. A separate project-scoped integrity receipt stores owner, frozen policy, Task JSON digest, closed flag and pending reviewer call identity (including the bound child Session ID after a background launch). It stores no transcript, duplicate business goal, verdict payload or verification content. The Task JSON remains the canonical source of `policy`, `status`, `phase`, verification, and review verdict.
 
-The main Agent creates a fresh prepare record, then uses `vibe_task_control` for all registered lifecycle changes. Runtime owns subsequent writes (see state machine API). It is not called for trivial work without a Task and does not log intermediate actions.
+Build creates a fresh prepare record, then uses `vibe_task_control` for all registered lifecycle changes. Runtime owns subsequent writes (see state machine API). It is not called for trivial work without a Task and does not log intermediate actions.
 
 ## 3. Task persistence
 
@@ -78,4 +78,4 @@ Do not add a second canonical copy of the same fact to make a report look comple
 
 ## Evidence freshness
 
-`verification.evidence` is a Runtime-created object with `root`, `paths`, `digest` (SHA-256), and Git HEAD incorporated in the digest. This is part of the Task, not a standalone evidence store. Legacy records remain readable but are not trusted for resume or close without a receipt.
+`verification.evidence` is a Runtime-created object with `root`, `paths`, optional scoped targets/dependencies/exclusions and `digest` (SHA-256). Git HEAD and the declared scope are incorporated in the digest. `verification.nonFileChecks` is an optional array of structured check summaries (`name`, `target`, `revision`, `status`, `result`, `limitations`) for Git/deployment/API work; it remains inside the Task and is not a separate evidence store. Legacy records remain readable but are not trusted for resume or close without a receipt. A pure `non_file` verification may have no file paths; it still requires a declared check and a real result before passing.

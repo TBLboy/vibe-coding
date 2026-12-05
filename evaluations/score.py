@@ -34,5 +34,8 @@ def score(cases, results):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(); parser.add_argument('results', type=Path); args = parser.parse_args()
-    result = score(json.loads(CASES.read_text()), json.loads(args.results.read_text()))
+    try:
+        result = score(json.loads(CASES.read_text(encoding='utf-8')), json.loads(args.results.read_text(encoding='utf-8')))
+    except (UnicodeDecodeError, json.JSONDecodeError, OSError) as error:
+        raise SystemExit(f"Evaluation input error ({args.results} or {CASES}): {error}") from error
     print(json.dumps(result, ensure_ascii=False, indent=2)); raise SystemExit(0 if result['release_gate'] else 1)

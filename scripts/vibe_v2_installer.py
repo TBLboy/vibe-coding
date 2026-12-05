@@ -22,10 +22,10 @@ from datetime import datetime, timezone
 
 STATE_FILE = ".vibe-v2-installation-state.json"
 PLUGIN_SPEC = "./runtime/opencode/plugins/vibe-v2"
-AGENT_FILES = ("vibe-main.md", "vibe-reviewer.md")
+AGENT_FILES = ("vibe-build.md", "vibe-design.md", "vibe-reviewer.md")
 # Built-in OpenCode agents this layer replaces. `plan` duplicates the Session-mode
 # idea while being unable to edit files, so it is removed outright. `build`,
-# `general` and `explore` are superseded by vibe-main and vibe-reviewer, but `build`
+# `general` and `explore` are superseded by vibe-build and vibe-reviewer, but `build`
 # stays loadable because the host falls back to it when `default_agent` is unusable.
 MANAGED_AGENTS = {
     "plan": {"disabled": True},
@@ -179,7 +179,7 @@ def merge_config(home: Path, previous_state: dict | None) -> dict:
         plugins.append(PLUGIN_SPEC)
     config["plugin"] = plugins
     previous_default = config.get("default_agent") if "default_agent" in config else None
-    config["default_agent"] = "vibe-main"
+    config["default_agent"] = "vibe-build"
     agents = config.get("agents")
     if agents is None:
         agents = {}
@@ -265,7 +265,7 @@ def install(root: Path, home: Path) -> None:
     if conflicts:
         raise RuntimeError("Install refused; existing unowned or user-modified files must be reconciled explicitly: " + ", ".join(conflicts))
     merged = merge_config(home, prior)
-    if prior and read_json(config_path(home), {}).get("default_agent") != "vibe-main":
+    if prior and read_json(config_path(home), {}).get("default_agent") not in {"vibe-main", "vibe-build"}:
         raise RuntimeError("Install refused; default_agent was changed by the user. Reconcile explicitly before updating.")
     tracked = list(dict.fromkeys([Path("opencode.json"), Path(STATE_FILE)] + [relative for _, relative in files] + [Path(key) for key in expected]))
     for relative in tracked:
@@ -330,7 +330,7 @@ def verify(root: Path, home: Path) -> None:
     config = read_json(config_path(home), {})
     if PLUGIN_SPEC not in config.get("plugin", []):
         failures.append("opencode.json: plugin entry")
-    if config.get("default_agent") != "vibe-main":
+    if config.get("default_agent") != "vibe-build":
         failures.append("opencode.json: default_agent")
     agents = config.get("agents")
     if not isinstance(agents, dict):
@@ -367,7 +367,7 @@ def uninstall(home: Path) -> None:
     plugins = config.get("plugin")
     if isinstance(plugins, list) and ownership.get("plugin_added"):
         config["plugin"] = [entry for entry in plugins if entry != PLUGIN_SPEC]
-    if config.get("default_agent") == "vibe-main":
+    if config.get("default_agent") in {"vibe-main", "vibe-build"}:
         if ownership.get("default_agent_was_present"):
             config["default_agent"] = ownership.get("default_agent_previous")
         else:

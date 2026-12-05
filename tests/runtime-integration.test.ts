@@ -17,7 +17,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
   await writeFile(resolve(root, "src.txt"), "A");
   const records = new Map<string, JsonValue>();
   const tools = new Map<string, ToolDefinition>(); const commands = new Map<string, CommandDefinition>();
-  const sessions = new Map<string, { directory: string; parentID?: string; agent?: string; outcome?: string }>([["main", { directory: root }], ["other", { directory: root }], ["review", { directory: root, parentID: "main", agent: "vibe-reviewer" }], ["wrong", { directory: root, parentID: "other", agent: "vibe-reviewer" }]]);
+  const sessions = new Map<string, { directory: string; parentID?: string; agent?: string; outcome?: string }>([["main", { directory: root, agent: "vibe-build" }], ["other", { directory: root, agent: "vibe-build" }], ["review", { directory: root, parentID: "main", agent: "vibe-reviewer" }], ["wrong", { directory: root, parentID: "other", agent: "vibe-reviewer" }]]);
   const transcripts = new Map<string, unknown[]>();
   const permissionChecks: {action:string;resources:string[]}[] = [];
   const denied = new Set<string>();
@@ -35,17 +35,17 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
   };
   await setup(ctx);
   const taskPath = resolve(root,".vibe/tasks/t1.json");
-  const call = async (name: string, input: Record<string, unknown>, sessionID = "main", agent = "vibe-main") => (await tools.get(name)!.execute(input,{sessionID,agent})).content;
+  const call = async (name: string, input: Record<string, unknown>, sessionID = "main", agent = "vibe-build") => (await tools.get(name)!.execute(input,{sessionID,agent})).content;
   const ctl = (action: string, event?: Record<string, unknown>, session = "main") => call("vibe_task_control",{action,taskID:"t1",...(event ? {event} : {})},session);
   const step = (type: string, args: Record<string, unknown> = {}, session = "main") => ctl("transition",{type,...args},session);
   const read = async () => JSON.parse(await readFile(taskPath,"utf8")) as Task;
   const write = (task: Task) => writeFile(taskPath,JSON.stringify(task,null,2)+"\n");
   const fresh = async (policy: Task["policy"] = "strict") => { records.set(modeStorageKey("main"),policy); await write(createTask({id:"t1",title:"Task",goal:"G",doneWhen:["A"],policy})); };
-  const permit = async (sessionID = "main", agent = "vibe-main", id = `call-${++callNumber}`) => { const e: PermissionEvent = {sessionID,agent,action:"subagent",resources:["vibe-reviewer"],source:{type:"tool",messageID:"msg",id},effect:"allow"}; await permission(e); return {effect:e.effect,id}; };
+  const permit = async (sessionID = "main", agent = "vibe-build", id = `call-${++callNumber}`) => { const e: PermissionEvent = {sessionID,agent,action:"subagent",resources:["vibe-reviewer"],source:{type:"tool",messageID:"msg",id},effect:"allow"}; await permission(e); return {effect:e.effect,id}; };
   const ready = async () => { await fresh(); assert.match(await ctl("start"),/started/); assert.match(await step("begin_implementation",{risk:"strict"}),/implement/); assert.match(await step("begin_verification",{artifacts:["src.txt"]}),/verify/); assert.match(await step("verification_passed",{summary:"OK",checks:["test: passed"]}),/review/); };
   const authorize = async () => { const result=await ctl("authorize_review"); assert.match(result,/permit issued/); };
-  const complete = async (id: string, session = "review", extra = {}, eventExtra = {}) => after({tool:"subagent",sessionID:"main",agent:"vibe-main",messageID:"msg",id,input:{agent:"vibe-reviewer",background:false},status:"completed",result:{output:{sessionID:session,status:"completed",output:JSON.stringify({verdict:"go",findings:[],requiresUserDecision:false,...extra})}},...eventExtra});
-  const launch = async (id: string, session = "review", input: Record<string, unknown> = {agent:"vibe-reviewer"}, eventExtra = {}) => after({tool:"subagent",sessionID:"main",agent:"vibe-main",messageID:"msg",id,input,status:"completed",result:{output:{sessionID:session,status:"running",output:"Child is working"}},...eventExtra});
+  const complete = async (id: string, session = "review", extra = {}, eventExtra = {}) => after({tool:"subagent",sessionID:"main",agent:"vibe-build",messageID:"msg",id,input:{agent:"vibe-reviewer",background:false},status:"completed",result:{output:{sessionID:session,status:"completed",output:JSON.stringify({verdict:"go",findings:[],requiresUserDecision:false,...extra})}},...eventExtra});
+  const launch = async (id: string, session = "review", input: Record<string, unknown> = {agent:"vibe-reviewer"}, eventExtra = {}) => after({tool:"subagent",sessionID:"main",agent:"vibe-build",messageID:"msg",id,input,status:"completed",result:{output:{sessionID:session,status:"running",output:"Child is working"}},...eventExtra});
   const finished = (session = "review", extra = {}) => {
     sessions.set(session, {...sessions.get(session)!, outcome:"succeeded"});
     transcripts.set(session, [
@@ -68,6 +68,101 @@ test("production setup: explicit mode command queues and consumes a session toke
   assert.match(await h.call("vibe_set_session_mode",{mode:"strict",token}),/Rejected/);
   assert.match(await h.context("main"),/Authoritative Session mode: strict/);
   assert.match(await h.context("other"),/Authoritative Session mode: balanced/);
+});
+
+test("mode changes require a known primary Agent identity", async t => {
+  const h = await harness(t);
+  await h.commands.get("strict")!.execute({sessionID:"main",prompt:{text:"do it"}});
+  const prompt = h.queued() as {text:string};
+  const token = prompt.text.match(/token=([\w-]+)/)![1];
+  h.sessions.set("unknown", { directory: h.root, agent: "unregistered-agent" });
+  assert.match(await h.call("vibe_set_session_mode", {mode:"strict", token}, "unknown", "unregistered-agent"), /Rejected/);
+  assert.doesNotMatch(await h.context("unknown"), /Authoritative Session mode: strict/);
+});
+
+test("design Session gets shared facts only and cannot change mode or register a Task", async t => {
+  const h = await harness(t);
+  h.sessions.set("design", { directory: h.root, agent: "vibe-design" });
+  const text = await h.context("design");
+  assert.match(text, /Project memory root/);
+  assert.match(text, /Session recovery file/);
+  assert.match(text, /not the implementing Agent/);
+  assert.doesNotMatch(text, /Authoritative Session mode/);
+  assert.doesNotMatch(text, /New-work policy/);
+  assert.doesNotMatch(text, /Registered Task/);
+  assert.doesNotMatch(text, /reviewer returns go/);
+
+  await assert.rejects(h.commands.get("strict")!.execute({sessionID:"design",prompt:{text:"do it"}}), /mode was not changed/);
+  assert.equal(h.queued(), undefined, "a rejected command must not queue a Build prompt");
+  assert.equal(h.records.size, 0, "a rejected command must not mint a mode token");
+  assert.match(await h.call("vibe_set_session_mode", {mode:"strict", token:"invalid"}, "design", "vibe-design"), /Rejected/);
+  assert.doesNotMatch(await h.context("design"), /Authoritative Session mode: strict/);
+
+  assert.match(await h.call("vibe_task_control", {action:"start", taskID:"t1"}, "design", "vibe-design"), /Rejected/);
+  await assert.rejects(readFile(resolve(h.root, ".vibe/tasks/t1.json"), "utf8"));
+});
+
+test("missing Session identity never injects implementation policy or grants mode/Task authority", async t => {
+  const h = await harness(t);
+  h.records.set(modeStorageKey("main"), "strict");
+  const originalGet = h.ctx.session.get;
+  for (const get of [async () => undefined, async () => { throw new Error("host unavailable"); }]) {
+    h.ctx.session.get = get;
+    const text = await h.context("main");
+    assert.match(text, /Session recovery file/);
+    assert.doesNotMatch(text, /Authoritative Session mode|New-work policy|Registered Task for this Session/);
+    await assert.rejects(h.commands.get("strict")!.execute({sessionID:"main",prompt:{text:"do it"}}), /mode was not changed/);
+    assert.match(await h.call("vibe_set_session_mode", {mode:"fast",token:"invalid"}), /Rejected/);
+    assert.match(await h.ctl("start"), /Rejected/);
+  }
+  h.ctx.session.get = originalGet;
+  assert.match(await h.context("main"), /Authoritative Session mode: strict/);
+});
+
+test("same-session role changes preserve the frozen policy and reject conflicting caller identity", async t => {
+  const h = await harness(t);
+  await h.fresh();
+  await h.commands.get("fast")!.execute({sessionID:"main",prompt:{text:""}});
+  const token = (h.queued() as {text:string}).text.match(/token=([\w-]+)/)![1];
+  h.sessions.get("main")!.agent = "vibe-design";
+  assert.doesNotMatch(await h.context("main"), /Authoritative Session mode|New-work policy/);
+  // Even a contradictory Build event cannot override the Design Session metadata.
+  assert.match(await h.call("vibe_set_session_mode", {mode:"fast", token}), /Rejected/);
+  assert.match(await h.ctl("start"), /Rejected/);
+  assert.equal(h.records.get(modeStorageKey("main")), "strict");
+  h.sessions.get("main")!.agent = "vibe-build";
+  assert.match(await h.ctl("start"), /started/);
+  assert.match(await h.call("vibe_set_session_mode", {mode:"fast", token}, "main", "vibe-design"), /Rejected/);
+  assert.match(await h.call("vibe_set_session_mode", {mode:"fast", token}), /retains frozen strict policy/);
+  assert.match(await h.context("main"), /frozen policy strict/);
+});
+
+test("child Sessions cannot acquire implementation authority merely by carrying the Build name", async t => {
+  const h = await harness(t);
+  h.sessions.set("child", {directory:h.root, parentID:"main", agent:"vibe-build"});
+  await h.fresh();
+  assert.match(await h.ctl("start", undefined, "child"), /Rejected/);
+  await assert.rejects(h.commands.get("strict")!.execute({sessionID:"child",prompt:{text:""}}), /mode was not changed/);
+  assert.doesNotMatch(await h.context("child"), /Authoritative Session mode|New-work policy/);
+  assert.equal((await h.permit("child")).effect, "deny");
+  await h.ready(); await h.authorize();
+  h.sessions.get("main")!.parentID = "other";
+  assert.equal((await h.permit()).effect, "deny", "even a valid permit cannot be consumed by a child Session");
+  h.sessions.get("main")!.parentID = undefined;
+  assert.equal((await h.permit()).effect, "allow", "denial must not consume the valid permit");
+});
+
+test("background review waits for Build continuation if the user switches the parent to Design", async t => {
+  const h = await harness(t);
+  await h.ready(); await h.authorize();
+  const permit = await h.permit(); assert.equal(permit.effect,"allow");
+  await h.launch(permit.id); h.finished();
+  h.sessions.get("main")!.agent = "vibe-design";
+  assert.doesNotMatch(await h.context("main"), /New-work policy|Strict reviewer result could not be accepted/);
+  assert.equal((await h.read()).review?.verdict,"pending");
+  h.sessions.get("main")!.agent = "vibe-build";
+  await h.context("main");
+  assert.equal((await h.read()).review?.verdict,"go");
 });
 
 test("production lifecycle rejects skips, fabricated completion and direct edits", async t => {
@@ -193,7 +288,7 @@ test("background review rejects failed, incomplete, compacted, reused and malfor
     [...valid.slice(0, -1), {type:"idle",outcome:"failed"}],
     [valid[0], {...assistant, time:{created:1}}, valid[2]],
     [valid[0], {...assistant, error:{message:"failed"}}, valid[2]],
-    [valid[0], {...assistant, agent:"vibe-main"}, valid[2]],
+    [valid[0], {...assistant, agent:"vibe-build"}, valid[2]],
     [valid[0], {...assistant, finish:"length"}, valid[2]],
     [valid[0], {...assistant, content:[{type:"text",text:"not JSON"}]}, valid[2]],
     [valid[0], {...assistant, content:[{type:"text",text:JSON.stringify({verdict:"no-go",findings:[],requiresUserDecision:false})}]}, valid[2]],
@@ -330,7 +425,7 @@ test("Reviewer locator reuses consumed strict permit and real child identity wit
   assert.deepEqual(JSON.parse(await search()).matches,[{path:"consumer.ts",line:1}]); // A fresh child may begin before binding.
   assert.deepEqual(JSON.parse(await search("review","vibe-reviewer",{kind:"artifacts"})).matches,[{path:"src.txt"}]);
   assert.deepEqual(await h.read(),task); assert.deepEqual(h.records,storage);
-  assert.match(await search("main","vibe-main"),/Rejected/);
+  assert.match(await search("main","vibe-build"),/Rejected/);
   assert.match(await search("main","vibe-reviewer"),/Rejected/);
   assert.match(await search("wrong"),/Rejected/);
   h.sessions.set("different-root",{directory:h.base,parentID:"main",agent:"vibe-reviewer"});
@@ -384,7 +479,7 @@ test("Reviewer permission hook cannot promote a later allow into write, command,
   }
   const missingAgent: PermissionEvent = {sessionID:"review",action:"edit",resources:["src.txt"],effect:"allow"};
   await h.permission(missingAgent); assert.equal(missingAgent.effect,"deny");
-  for (const [agent,sessionID,action,resource] of [["vibe-reviewer","review","read","src.txt"],["vibe-reviewer","review","vibe_review_search","*"],["vibe-main","main","edit","src.txt"]]) {
+  for (const [agent,sessionID,action,resource] of [["vibe-reviewer","review","read","src.txt"],["vibe-reviewer","review","vibe_review_search","*"],["vibe-build","main","edit","src.txt"]]) {
     const event: PermissionEvent = {sessionID,agent,action,resources:[resource],effect:"allow"};
     await h.permission(event); assert.equal(event.effect,"allow");
   }
@@ -415,4 +510,12 @@ test("Task lifecycle rejections name the failing step, not the symptom", async t
 
   // Verification that never began is not stale evidence.
   assert.match(await h.step("verification_passed", { summary: "OK" }), /Verification has not begun \(phase: prepare\)/);
+});
+
+test("balanced Task can verify a declared non-file check without fake artifact", async t => {
+  const h = await harness(t); await h.fresh("balanced"); await h.ctl("start");
+  await h.step("begin_implementation", { risk: "standard" });
+  assert.match(await h.step("begin_verification", { scope: { kind: "non_file" } }), /at least one non-file check/);
+  assert.match(await h.step("begin_verification", { scope: { kind: "non_file" }, nonFileChecks: [{ name: "health", target: "workbench", revision: "72f0aee", status: "not_run", result: "", limitations: [] }] }), /verify/);
+  assert.match(await h.step("verification_passed", { summary: "HTTP 200", nonFileChecks: [{ name: "health", target: "workbench", revision: "72f0aee", status: "passed", result: "HTTP 200", limitations: [] }] }), /complete/);
 });

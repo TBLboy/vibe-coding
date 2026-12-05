@@ -1,10 +1,14 @@
 import json
 import unittest
+from pathlib import Path
 from score import score, CASES
+
+def read_utf8(path: Path):
+    return path.read_text(encoding='utf-8')
 
 class ScoreTests(unittest.TestCase):
     def test_missing_is_not_passed(self):
-        cases = json.loads(CASES.read_text())
+        cases = json.loads(read_utf8(CASES))
         result = score(cases, {})
         self.assertFalse(result['release_gate'])
         self.assertEqual(len(result['cases']), len(cases))

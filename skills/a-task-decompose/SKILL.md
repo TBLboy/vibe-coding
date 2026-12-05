@@ -24,7 +24,7 @@ Decompose by independently valuable engineering outcomes and uncertainty, not di
 
 For each planned item capture title, goal (observable outcome), scope/non-goals, rule/decision references, dependencies/blockers, `doneWhen`, verification strategy (not fabricated results), and optional suggested mode/risk. Keep dependencies in the plan, not new JSON schema fields. An item is too big if unrelated completion claims cannot be isolated, or unresolved semantics make implementation guesswork; too small if it has no independent outcome.
 
-A plan is not Runtime state. Do not pre-create registered-looking Task JSON for future work. Only when starting work that warrants persistence, create a fresh schema-valid Task with `goal`, `doneWhen`, current Session policy (frozen on start), active/prepare, empty decisions and verification `not_run`, then call `vibe_task_control(action=start)`. Record material decisions through Runtime; actual verification results only after checks. Follow `docs/03-STATE-MACHINE.md` and `schemas/task.schema.json`; never add dependency/strategy fields or change frozen policy. Declared strict risk is recorded on the Task and raises verification depth; it forces neither a mode change nor a new Task. One registered active Task per Session.
+A plan is not Runtime state. Do not pre-create registered-looking Task JSON for future work. When work starts and warrants persistence, the implementing role creates a fresh schema-valid Task from this plan's `goal`, `doneWhen`, suggested mode/risk and verification strategy, then calls `vibe_task_control(action=start)`. Material decisions and actual verification results belong to that implementing role. Never add dependency/strategy fields to the Task schema or change a frozen policy. Only one registered active Task per Session is allowed.
 
 ## Output and completion
 
@@ -32,4 +32,4 @@ Return an ordered plan of independently verifiable outcomes with dependency/auth
 
 ## V2 operating rules
 
-Follow project `AGENTS.md` and effective Policy (frozen policy for existing Task work). Use Runtime lifecycle events, never edit registered Task JSON. Persist only warranted Task/Project Memory facts under the injected root and exact recovery path (`docs/05-MEMORY-CONTRACT.md`). Report evidence and limits; Main Agent owns strict review.
+Follow project `AGENTS.md` and the current Agent contract. This plan is design output, not Runtime Task registration; Build owns execution, verification and the existing strict review gate.

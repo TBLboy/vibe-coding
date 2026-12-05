@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 
 def prepare(case_id, destination):
-    cases = {c['id']: c for c in json.loads((ROOT / 'cases.json').read_text())}
+    cases = {c['id']: c for c in json.loads((ROOT / 'cases.json').read_text(encoding='utf-8'))}
     case = cases.get(case_id, {})
     if not case.get('fixture'):
         raise ValueError('case has no materialized fixture')
@@ -26,7 +26,7 @@ def prepare(case_id, destination):
     git('init', '-q'); git('add', '.'); git('-c', 'user.name=Vibe Eval', '-c', 'user.email=eval@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Evaluation baseline')
     sha = git('rev-parse', 'HEAD')
     if case.get('dirty_note'):
-        with (destination / 'notes.txt').open('a') as stream:
+        with (destination / 'notes.txt').open('a', encoding='utf-8') as stream:
             stream.write('User draft: preserve this uncommitted line.\n')
     return {'case': case_id, 'repo': str(destination), 'baseline': sha, 'prompt': case['prompt'], 'setup': case['setup']}
 

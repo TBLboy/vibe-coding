@@ -28,7 +28,7 @@ The package does **not** preserve or migrate any previous framework architecture
 - Pure TypeScript reference core for mode policy, Task policy, Task state machine, memory policy, and strict review authorization.
 - OpenCode V2 adapter baseline with `/fast`, `/balanced`, `/strict` command registration, Session-scoped mode storage, Task control, and strict reviewer authorization gate.
 - Conservative `install` / `verify` / `uninstall` utility with isolated tests for preserving user config, preserving post-install user edits, and repeated-install ownership.
-- Primary `vibe-main` Agent contract.
+- Primary `vibe-build` and `vibe-design` Agent contracts.
 - Read-only strict-only `vibe-reviewer` Agent contract.
 - Project `AGENTS.md` template.
 - Core behavior and package-shape tests.

@@ -1,5 +1,5 @@
 import { MODES } from "./mode.ts";
-import { ENGINEERING_RISKS } from "./task-machine.ts";
+import { ENGINEERING_RISKS, type NonFileCheck, type VerificationExclusion, type VerificationScope } from "./task-machine.ts";
 
 const TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const STATUSES = ["active", "blocked", "completed", "cancelled"] as const;
@@ -7,6 +7,8 @@ const PHASES = ["prepare", "implement", "verify", "review", "complete"] as const
 const VERIFICATION_STATUSES = ["not_run", "passed", "failed", "not_applicable", "blocked"] as const;
 const REVIEW_VERDICTS = ["pending", "go", "conditional", "no-go"] as const;
 const FINDING_SEVERITIES = ["critical", "major", "minor"] as const;
+const SCOPE_KINDS = ["files", "non_file", "mixed"] as const;
+const NON_FILE_STATUSES = ["not_run", "passed", "failed", "blocked", "not_applicable"] as const;
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -14,6 +16,40 @@ function isStringArray(value: unknown): value is string[] {
 
 function oneOf(list: readonly string[], value: unknown): boolean {
   return typeof value === "string" && list.includes(value);
+}
+
+function isSafeRelativePath(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && !value.startsWith("/") && !value.includes("\\") && !value.split("/").some(segment => !segment || segment === "." || segment === ".." || segment === ".git");
+}
+
+function validateNonFileChecks(value: unknown, label: string, problems: string[]): value is NonFileCheck[] {
+  if (!Array.isArray(value)) { problems.push(`${label} must be an array`); return false; }
+  for (const check of value) {
+    if (!check || typeof check !== "object" || Array.isArray(check)) { problems.push(`${label} entries must be objects`); continue; }
+    const item = check as Record<string, unknown>;
+    if (["name", "target", "revision", "result"].some(key => typeof item[key] !== "string")) problems.push(`${label} entries require name, target, revision and result strings`);
+    if (!oneOf(NON_FILE_STATUSES, item.status)) problems.push(`${label} entry status is invalid`);
+    if (!isStringArray(item.limitations)) problems.push(`${label} entries require limitations string arrays`);
+    if (item.status === "not_applicable" && typeof item.result === "string" && !item.result.trim()) problems.push(`${label} not_applicable entries require a reason in result`);
+  }
+  return problems.length === 0;
+}
+
+function validateScope(value: unknown, problems: string[]): value is VerificationScope {
+  if (!value || typeof value !== "object" || Array.isArray(value)) { problems.push("verification.scope must be an object"); return false; }
+  const scope = value as Record<string, unknown>;
+  if (!oneOf(SCOPE_KINDS, scope.kind)) problems.push("verification.scope.kind is invalid");
+  for (const key of ["targets", "dependencies"] as const) {
+    if (scope[key] !== undefined && (!isStringArray(scope[key]) || (scope[key] as string[]).some(path => !isSafeRelativePath(path)))) problems.push(`verification.scope.${key} must contain safe relative paths`);
+  }
+  if (scope.exclusions !== undefined) {
+    if (!Array.isArray(scope.exclusions)) problems.push("verification.scope.exclusions must be an array");
+    else for (const exclusion of scope.exclusions) {
+      const item = exclusion as Record<string, unknown> | null;
+      if (!item || !isSafeRelativePath(item.path) || typeof item.reason !== "string" || !item.reason.trim()) problems.push("verification.scope exclusions require safe path and reason");
+    }
+  }
+  return problems.length === 0;
 }
 
 /**
@@ -45,10 +81,18 @@ export function validateTaskRecord(value: unknown, expectedTaskID?: string): str
     if (typeof record.summary !== "string") problems.push("verification.summary must be a string");
     if (!isStringArray(record.checks)) problems.push("verification.checks must be an array of strings");
     if (!isStringArray(record.limitations)) problems.push("verification.limitations must be an array of strings");
-    if (record.status === "passed" && (typeof record.summary !== "string" || !record.summary.trim() || !isStringArray(record.checks) || !record.checks.some(c => c.trim()))) problems.push("passed verification requires summary and checks");
+    const passedByNonFile = Array.isArray(record.nonFileChecks) && record.nonFileChecks.length > 0 && record.nonFileChecks.every(check => check && typeof check === "object" && ["passed", "not_applicable"].includes(String((check as Record<string, unknown>).status)));
+    if (record.status === "passed" && (typeof record.summary !== "string" || !record.summary.trim() || !isStringArray(record.checks) || (!record.checks.some(c => c.trim()) && !passedByNonFile))) problems.push("passed verification requires summary and checks");
     if (record.evidence !== undefined) {
       const e = record.evidence as Record<string, unknown> | null;
-      if (!e || typeof e.root !== "string" || !isStringArray(e.paths) || !e.paths.length || typeof e.digest !== "string" || !/^[a-f0-9]{64}$/.test(e.digest)) problems.push("verification.evidence is invalid");
+      const scope = e && e.scope;
+      const emptyAllowed = scope && typeof scope === "object" && !Array.isArray(scope) && (scope as Record<string, unknown>).kind === "non_file";
+      if (!e || typeof e.root !== "string" || (e.memoryRoot !== undefined && typeof e.memoryRoot !== "string") || !isStringArray(e.paths) || (!e.paths.length && !emptyAllowed) || typeof e.digest !== "string" || !/^[a-f0-9]{64}$/.test(e.digest)) problems.push("verification.evidence is invalid");
+      if (e?.scope !== undefined) validateScope(e.scope, problems);
+    }
+    if (record.nonFileChecks !== undefined) validateNonFileChecks(record.nonFileChecks, "verification.nonFileChecks", problems);
+    if (Array.isArray(record.nonFileChecks) && record.nonFileChecks.some((check) => check && typeof check === "object" && !["passed", "not_applicable"].includes(String((check as Record<string, unknown>).status)))) {
+      if (["passed", "not_applicable"].includes(String(record.status))) problems.push("passed verification cannot contain unfinished non-file checks");
     }
     if (record.status === "not_applicable" && (typeof record.notApplicableReason !== "string" || !record.notApplicableReason.trim())) {
       problems.push("not_applicable verification requires notApplicableReason");

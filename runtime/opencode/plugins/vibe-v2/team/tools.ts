@@ -5,12 +5,13 @@ import { clearDeviceBinding, stateDir, boundStateDir, withStateLock, migrateLega
 import { listConflicts } from './conflicts.ts';
 import { TeamError } from './client.ts';
 import type { TeamMirror } from './mirror.ts';
+import { isImplementationAgent } from '../../../../core/roles.ts';
 
 export const RESOLUTIONS = ['keep_remote', 'keep_local', 'merged', 'accept_delete', 'keep_modified'] as const;
 
 interface Spec { name: string; description: string; properties: Record<string, unknown>; required?: string[]; run: (input: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown> }
 
-export function workspaceTools(root: string, mirror: TeamMirror, allowed: (sessionID: string) => Promise<boolean>): ToolDefinition[] {
+export function workspaceTools(root: string, mirror: TeamMirror, allowed: (sessionID: string, agent?: string) => Promise<boolean>): ToolDefinition[] {
   const specs: Spec[] = [
     { name: 'workspace_connect', description: 'Bind this project root to a Workbench workspace with its Key, then sync once. Never rebinds silently.', properties: { key: { type: 'string' }, serverUrl: { type: 'string' } }, required: ['key'], run: async (i, s) => {
       const binding = await loadBinding(root), serverUrl = typeof i.serverUrl === 'string' ? i.serverUrl : binding?.serverUrl ?? process.env.WORKBENCH_URL;
@@ -42,7 +43,7 @@ export function workspaceTools(root: string, mirror: TeamMirror, allowed: (sessi
     description: spec.description,
     input: { type: 'object', properties: spec.properties, required: spec.required ?? [], additionalProperties: false },
     execute: async (input, context) => {
-      if (context.agent !== 'vibe-main' || !await allowed(context.sessionID)) return { content: 'Rejected: workspace Session mismatch or reviewer.' };
+      if (!isImplementationAgent(context.agent) || !await allowed(context.sessionID, context.agent)) return { content: 'Rejected: workspace Session mismatch or non-build agent.' };
       if (spec.name !== 'workspace_connect' && !await loadBinding(root)) return { content: JSON.stringify({ error: 'not_bound' }) };
       try { return { content: JSON.stringify(await spec.run(input, context.signal)) }; }
       catch (error) { return { content: JSON.stringify({ error: error instanceof TeamError ? error.code : 'local_workspace_failed' }) }; }

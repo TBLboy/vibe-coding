@@ -82,7 +82,7 @@ A whole-running-application, multi-role workflow audit is outside this Skill’s
 Do not substitute aesthetic review for business-flow verification; scope the requested
 checks and use existing verification methods as appropriate. Engineering
 implementation and structured verification remain with `a-engineering-landing`
-and `a-verification` when useful; the main Agent retains lifecycle ownership.
+and `a-verification` when useful; vibe-build retains lifecycle ownership.
 
 ## Output and completion
 
@@ -101,4 +101,4 @@ No guide delegates to another Agent.
 
 ## V2 operating rules
 
-Follow project `AGENTS.md` and effective Policy (frozen policy for existing Task work). Use Runtime lifecycle events, never edit registered Task JSON. Persist only warranted Task/Project Memory facts under the injected root and exact recovery path (`docs/05-MEMORY-CONTRACT.md`). Report evidence and limits; Main Agent owns strict review.
+Follow project `AGENTS.md` and the current Agent contract. UI design is Design output; implementation, verification and strict review remain Build responsibilities.

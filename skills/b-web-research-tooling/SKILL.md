@@ -1,6 +1,6 @@
 ---
 name: b-web-research-tooling
-description: "上网查/搜一下/网络资料搜索/查最新资料/网络取证 | Find and verify relevant online information with available search and retrieval tools; return concise, traceable findings. For broad comparisons and recommendations use a-deep-research."
+description: "上网查/搜一下/网络资料搜索/查最新资料/网络取证 | Find and verify relevant online information with available search and retrieval tools; return concise, traceable findings. Use Design's `a-deep-research` for broader design research; Build can use focused evidence for implementation choices."
 license: MIT
 compatibility: opencode
 metadata:
@@ -11,7 +11,7 @@ metadata:
 
 ## Scope
 
-Find reliable web information for a focused question: documentation, current facts, troubleshooting, original sources, or requested resources. Retrieval establishes what sources support; `a-deep-research` owns decision-oriented synthesis, option comparison and recommendations. A clear lookup needs no research plan or full report.
+Find reliable web information for a focused question: documentation, current facts, troubleshooting, original sources, or requested resources. Retrieval establishes what sources support. Design uses `a-deep-research` for broader decision-oriented research when appropriate; Build may compare technical alternatives and recommend authorized implementation choices using focused evidence, without loading a Design-only Skill. A clear lookup needs no research plan or full report.
 
 ## Search and source judgment
 
@@ -31,4 +31,4 @@ Lead with the answer or useful resources; attach source links to the claims they
 
 ## V2 operating rules
 
-Follow project `AGENTS.md` and effective Policy (frozen policy for existing Task work). Use Runtime lifecycle events, never edit registered Task JSON. Persist only warranted Task/Project Memory facts under the injected root and exact recovery path (`docs/05-MEMORY-CONTRACT.md`). Report evidence and limits; Main Agent owns strict review.
+Follow project `AGENTS.md` and the current Agent contract. This shared lookup supplies evidence only; it does not grant implementation, Task or review authority.

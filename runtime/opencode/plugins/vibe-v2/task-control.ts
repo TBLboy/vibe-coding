@@ -2,10 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { fingerprintArtifacts, evidenceCurrent } from "../../../core/artifact-evidence.ts";
-import { createTask, ENGINEERING_RISKS, transitionTask, type EngineeringRisk, type Task, type TaskEvent, type ReviewFinding } from "../../../core/task-machine.ts";
+import { createTask, ENGINEERING_RISKS, transitionTask, type EngineeringRisk, type NonFileCheck, type Task, type TaskEvent, type ReviewFinding, type VerificationScope } from "../../../core/task-machine.ts";
 import { validateTaskRecord } from "../../../core/task-record.ts";
 import { normalizeMode, modeStorageKey } from "../../../core/mode.ts";
 import { activeTaskStorageKey, isTaskPointer } from "../../../core/review-authorization.ts";
+import { BUILD_AGENT, isImplementationAgent } from "../../../core/roles.ts";
 
 export interface ControlStorage { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void>; remove(key: string): Promise<void> }
 export interface ControlHost {
@@ -60,6 +61,33 @@ const string = (x: unknown): string => { if (typeof x !== "string" || !x.trim())
 const strings = (x: unknown): string[] => { if (!Array.isArray(x) || x.some(v => typeof v !== "string")) throw new Error("Expected a string array"); return x; };
 const optionalString = (x: unknown) => x === undefined ? undefined : string(x);
 const optionalStrings = (x: unknown) => x === undefined ? undefined : strings(x);
+function parseScope(x: unknown): VerificationScope | undefined {
+  if (x === undefined) return undefined;
+  const s = object(x);
+  if (s.kind !== "files" && s.kind !== "non_file" && s.kind !== "mixed") throw new Error("Invalid verification scope kind");
+  const paths = (value: unknown, label: string): string[] | undefined => {
+    if (value === undefined) return undefined;
+    const list = strings(value);
+    if (list.some(path => path.startsWith("/") || path.includes("\\") || path.split("/").some(part => !part || part === "." || part === ".." || part === ".git"))) throw new Error(`Invalid verification scope ${label}`);
+    return list;
+  };
+  const exclusions = s.exclusions === undefined ? undefined : (Array.isArray(s.exclusions) ? s.exclusions.map(value => {
+    const e = object(value);
+    return { path: string(e.path), reason: string(e.reason) };
+  }) : (() => { throw new Error("Invalid verification scope exclusions"); })());
+  if (exclusions?.some(e => e.path.startsWith("/") || e.path.includes("\\") || e.path.split("/").some(part => !part || part === "." || part === ".." || part === ".git"))) throw new Error("Invalid verification scope exclusion path");
+  return { kind: s.kind, targets: paths(s.targets, "targets"), dependencies: paths(s.dependencies, "dependencies"), exclusions } as VerificationScope;
+}
+function parseNonFileChecks(x: unknown, initial: boolean): NonFileCheck[] | undefined {
+  if (x === undefined) return undefined;
+  if (!Array.isArray(x)) throw new Error("nonFileChecks must be an array");
+  return x.map(value => {
+    const check = object(value);
+    const status = initial ? "not_run" : string(check.status);
+    if (!("not_run" === status || "passed" === status || "failed" === status || "blocked" === status || "not_applicable" === status)) throw new Error("Invalid non-file check status");
+    return { name: string(check.name), target: string(check.target), revision: typeof check.revision === "string" ? check.revision : "", status: status as NonFileCheck["status"], result: initial ? "" : (typeof check.result === "string" ? check.result : ""), limitations: strings(check.limitations) };
+  });
+}
 function parseFindings(x: unknown): ReviewFinding[] {
   if (!Array.isArray(x)) throw new Error("Expected findings array");
   return x.map(v => { const f = object(v); if (f.severity !== "critical" && f.severity !== "major" && f.severity !== "minor") throw new Error("Invalid finding severity"); return { severity: f.severity, requirement: string(f.requirement), location: string(f.location), problem: string(f.problem), requiredChange: string(f.requiredChange) }; });
@@ -167,7 +195,7 @@ export function createTaskController(host: ControlHost) {
     if (isTaskPointer(p) && p.active && p.taskID !== taskID) throw new Error(`Task ${p.taskID} is already active`);
   }
   async function control(input: Record<string, unknown>, caller: Caller): Promise<string> {
-    if (caller.agent !== "vibe-main") throw new Error("Only vibe-main can control Tasks");
+    if (!isImplementationAgent(caller.agent)) throw new Error(`Only ${BUILD_AGENT} can control Tasks`);
     const taskID = string(input.taskID), action = string(input.action);
     const loc = await location(caller.sessionID, taskID);
     return serial(loc.root, async () => {
@@ -265,7 +293,16 @@ export function createTaskController(host: ControlHost) {
         case "begin_verification": {
           const workspace = await host.workspace(sessionID);
           if (!workspace) throw new Error("Workspace unavailable");
-          event = { type: e.type, evidence: await fingerprintArtifacts(workspace, strings(e.artifacts)) }; break;
+          const memoryRoot = await host.memoryRoot(sessionID);
+          if (!memoryRoot) throw new Error("Project memory root unavailable");
+          const scope = parseScope(e.scope);
+          const artifacts = e.artifacts === undefined ? [] : strings(e.artifacts);
+          const nonFileChecks = parseNonFileChecks(e.nonFileChecks, true) ?? [];
+          const kind = scope?.kind ?? "files";
+          if (kind === "files" && !artifacts.length) throw new Error("File verification requires explicit artifacts");
+          if (kind === "mixed" && (!artifacts.length || !nonFileChecks.length)) throw new Error("Mixed verification requires explicit artifacts and at least one non-file check");
+          if (kind === "non_file" && (artifacts.length || !nonFileChecks.length)) throw new Error("Non-file verification requires at least one non-file check and no file artifacts");
+          event = { type: e.type, evidence: await fingerprintArtifacts(workspace, artifacts, scope, memoryRoot), nonFileChecks: nonFileChecks.length ? nonFileChecks : undefined }; break;
         }
         case "verification_passed": {
           // Never-begun and stale evidence fail the same freshness check; only the
@@ -273,7 +310,7 @@ export function createTaskController(host: ControlHost) {
           if (task.phase !== "verify" || !task.verification.evidence) throw new Error(`Verification has not begun (phase: ${task.phase}); call begin_verification with the covered artifacts before recording a result`);
           if (!await current(task, sessionID)) throw new Error("Artifact evidence changed or missing; invalidate verification and re-run checks");
           if (e.status !== undefined && e.status !== "passed" && e.status !== "not_applicable") throw new Error("Invalid verification status");
-          event = { type: e.type, status: e.status, summary: string(e.summary), checks: optionalStrings(e.checks), limitations: optionalStrings(e.limitations), notApplicableReason: optionalString(e.notApplicableReason) }; break;
+          event = { type: e.type, status: e.status, summary: string(e.summary), checks: optionalStrings(e.checks), limitations: optionalStrings(e.limitations), nonFileChecks: parseNonFileChecks(e.nonFileChecks, false), notApplicableReason: optionalString(e.notApplicableReason) }; break;
         }
         case "verification_failed": event = { type: e.type, summary: string(e.summary), checks: optionalStrings(e.checks), limitations: optionalStrings(e.limitations) }; break;
         case "invalidate_verification": event = { type: e.type }; break;
@@ -282,7 +319,7 @@ export function createTaskController(host: ControlHost) {
         default: {
           const type = String(e.type);
           throw new Error((REVIEWER_TRANSITIONS as readonly string[]).includes(type)
-            ? `Transition "${type}" is reviewer-only; Runtime records it from the bound reviewer child, never from vibe-main`
+            ? `Transition "${type}" is reviewer-only; Runtime records it from the bound reviewer child, never from ${BUILD_AGENT}`
             : `Unsupported transition type: ${typeof e.type === "string" ? `"${type}"` : "(missing)"}. Use one of: ${MAIN_TRANSITIONS.join(", ")}`);
         }
       }
@@ -292,7 +329,7 @@ export function createTaskController(host: ControlHost) {
     });
   }
   async function admit(sessionID: string, agent: string | undefined, call: ReviewCall | undefined): Promise<boolean> {
-    if (agent !== "vibe-main" || !call?.messageID || !call.id) return false;
+    if (!isImplementationAgent(agent) || !call?.messageID || !call.id) return false;
     const p = await storage.get(activeTaskStorageKey(sessionID));
     if (!isTaskPointer(p) || !p.active || p.policy !== "strict") return false;
     const loc = await location(sessionID, p.taskID);
@@ -306,7 +343,7 @@ export function createTaskController(host: ControlHost) {
   /** Observe a native launch/completion. Admission and status running are not verdicts.
     * The main Agent cannot submit a verdict through a custom tool. */
   async function complete(parent: string, agent: string, call: ReviewCall, input: unknown, output: unknown): Promise<boolean> {
-    if (agent !== "vibe-main") return false;
+    if (!isImplementationAgent(agent)) return false;
     const p = await storage.get(activeTaskStorageKey(parent));
     if (!isTaskPointer(p) || !p.active || p.policy !== "strict") return false;
     const loc = await location(parent, p.taskID);
@@ -361,7 +398,7 @@ export function createTaskController(host: ControlHost) {
   /** Read-only access to the existing review context. No new permit or receipt.
    * Before background binding, a host-created fresh child may already be running.
    * Once bound, only that child can investigate; completed children cannot reuse it. */
-  async function reviewWorkspace(caller: Caller): Promise<{ root: string; artifacts: string[]; authorization: string } | null> {
+  async function reviewWorkspace(caller: Caller): Promise<{ root: string; memoryRoot: string; artifacts: string[]; dependencies: string[]; scope?: VerificationScope; authorization: string } | null> {
     if (caller.agent !== "vibe-reviewer") return null;
     const child = await host.childSession(caller.sessionID);
     if (child.agent !== "vibe-reviewer" || !child.parentID || child.outcome != null) return null;
@@ -373,7 +410,10 @@ export function createTaskController(host: ControlHost) {
     const review = receipt.review;
     if (receipt.owner !== parent || receipt.closed || task.policy !== "strict" || task.phase !== "review" || task.status !== "active" || task.review?.verdict !== "pending" || !review?.call || review.digest !== receipt.digest || (review.childSessionID && review.childSessionID !== caller.sessionID)) return null;
     const workspace = await host.workspace(parent);
-    return workspace && workspace === await host.workspace(caller.sessionID) && task.verification.evidence?.root === workspace ? { root: workspace, artifacts: task.verification.evidence.paths, authorization: hash(JSON.stringify([receipt.owner, receipt.digest, review.call])) } : null;
+    const memoryRoot = await host.memoryRoot(parent);
+    const evidence = task.verification.evidence;
+    const dependencies = evidence?.scope?.dependencies ?? [];
+    return workspace && memoryRoot && workspace === await host.workspace(caller.sessionID) && evidence?.root === workspace ? { root: workspace, memoryRoot, artifacts: evidence.paths, dependencies, scope: evidence.scope, authorization: hash(JSON.stringify([receipt.owner, receipt.digest, review.call, evidence.scope, memoryRoot])) } : null;
   }
   return { control, admit, complete, reconcile, reviewWorkspace };
 }

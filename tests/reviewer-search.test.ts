@@ -3,7 +3,8 @@ import test from "node:test";
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, symlink, link } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { searchReviewWorkspace } from "../runtime/opencode/plugins/vibe-v2/reviewer-search.ts";
+import { diffReviewWorkspace, readReviewFile, searchReviewWorkspace } from "../runtime/opencode/plugins/vibe-v2/reviewer-search.ts";
+import { execFileSync } from "node:child_process";
 
 async function fixture(t: {after(fn:()=>Promise<void>):void}) {
   const base=await realpath(await mkdtemp(resolve(tmpdir(),"vibe-review-search-")));
@@ -62,4 +63,52 @@ test("content search authorizes candidates before reading and can narrow artifac
   const paths=["src/consumer.ts","src/other.ts","tests/consumer.test.ts"];
   const inventory=await searchReviewWorkspace(root,{kind:"artifacts",scope:"src",query:"consumer"},undefined,paths);
   assert.deepEqual(inventory.matches,[{path:"src/consumer.ts"}]);
+});
+
+test("bounded reviewer reads authorize only the requested artifact and paginate with line numbers", async t => {
+  const { root } = await fixture(t);
+  await writeFile(resolve(root, "src/consumer.ts"), "one\ntwo\nthree\nfour\n");
+  const authorized: string[][] = [];
+  const page = await readReviewFile(root, "src/consumer.ts", 1, 2, async paths => authorized.push(paths));
+  assert.deepEqual(authorized, [["src/consumer.ts"]]);
+  assert.deepEqual(page.lines, ["2: two", "3: three"]);
+  assert.equal(page.totalLines, 5);
+  assert.equal(page.nextOffset, 3);
+  await assert.rejects(readReviewFile(root, "src/other.ts", 0, 2, async () => { throw new Error("should not authorize"); }), /read denied|should not authorize/);
+  await assert.rejects(readReviewFile(root, "../outside.ts"), /safe relative/);
+  await assert.rejects(readReviewFile(root, ".env"), /safe relative|outside the authorized/);
+});
+
+test("reviewer diff is fixed to HEAD and authorized paths", async t => {
+  const { root } = await fixture(t);
+  await writeFile(resolve(root, "src/consumer.ts"), "changed\n");
+  const authorized: string[][] = [];
+  const result = await diffReviewWorkspace(root, ["src/consumer.ts"], undefined, 0, 128 * 1024, async paths => authorized.push(paths));
+  assert.equal(result.available, false); // fixture is not a Git checkout
+  assert.deepEqual(authorized, [["src/consumer.ts"]]);
+  await assert.rejects(diffReviewWorkspace(root, ["src/consumer.ts"], "src/other.ts"), /authorized artifact/);
+});
+
+test("bounded reviewer reads reject oversized artifacts before loading them", async t => {
+  const { root } = await fixture(t);
+  await writeFile(resolve(root, "src/large.ts"), "x".repeat(512 * 1024 + 1));
+  await assert.rejects(readReviewFile(root, "src/large.ts"), /512 KiB review limit/);
+});
+
+test("reviewer diff resolves the declared target repository", async t => {
+  const { root } = await fixture(t);
+  const repo = resolve(root, "pkg");
+  await mkdir(resolve(repo, "src"), { recursive: true });
+  await writeFile(resolve(repo, "src/a.ts"), "old\n");
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "--quiet"); git("config", "user.email", "review@test.invalid"); git("config", "user.name", "Review Test");
+  git("add", "."); git("commit", "--quiet", "-m", "init");
+  await writeFile(resolve(repo, "src/a.ts"), "new\n");
+  await writeFile(resolve(repo, "src/b.ts"), "added\n");
+  const result = await diffReviewWorkspace(root, ["pkg/src/a.ts", "pkg/src/b.ts"], undefined, 0, 128 * 1024, undefined, ["pkg"]);
+  assert.equal(result.available, true);
+  assert.equal(result.root, "pkg");
+  assert.match(result.text, /^-old$/m);
+  assert.match(result.text, /^\+new$/m);
+  assert.match(result.text, /^\+added$/m);
 });

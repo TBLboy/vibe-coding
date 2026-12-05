@@ -36,8 +36,8 @@ Choose the lowest useful level and deepen selectively; the levels are not a comp
 
 Give the conclusion, requested depth of explanation, source anchors, assumptions/limitations and relevant next question. Notes are ordinary project documents, not a new memory store. When a durable note is wanted, default to `.vibe/docs/papers/<paper-slug>/reading-note.md`; add `reproduction-plan.md` (L3+) or `transfer-notes.md` (L4) only when useful. Honor an authorized alternative location. Include bibliographic identity and reading level.
 
-An adopted project decision needs the existing authority rules. For registered Tasks use `record_decision` in prepare/implement or the appropriate existing lifecycle event; keep durable decisions in `.vibe/progress.md` where warranted, not copies of paper notes. Do not claim experimental execution or modify the project solely because a paper recommends a technique.
+An adopted project decision needs the existing authority rules. Keep durable decisions in `.vibe/progress.md` where warranted, and hand implementation-side adoption to `vibe-build`, not copies of paper notes. Do not claim experimental execution or modify the project solely because a paper recommends a technique.
 
 ## V2 operating rules
 
-Follow project `AGENTS.md` and effective Policy (frozen policy for existing Task work). Use Runtime lifecycle events, never edit registered Task JSON. Persist only warranted Task/Project Memory facts under the injected root and exact recovery path (`docs/05-MEMORY-CONTRACT.md`). Report evidence and limits; Main Agent owns strict review.
+Follow project `AGENTS.md` and the current Agent contract. Paper analysis informs design decisions and does not grant implementation, Task or review authority.

@@ -13,7 +13,7 @@ This pack defines the smallest useful Vibe Coding V2 baseline for an OpenCode Ag
 | State transitions and invariants | `03-STATE-MACHINE.md` + `runtime/core/task-machine.ts` | Add tests; do not invent a second state machine |
 | Task data | `04-DATA-CONTRACTS.md` + `schemas/task.schema.json` | Render/read the same fields |
 | Project memory and write triggers | `05-MEMORY-CONTRACT.md` + `runtime/core/memory-policy.ts` | Use the same write conditions |
-| Main Agent behavior | `runtime/opencode/agents/vibe-main.md` | Concise operational summary |
+| Primary Agent behavior | `runtime/opencode/agents/vibe-build.md`, `runtime/opencode/agents/vibe-design.md` | Build and Design operational summaries |
 | Strict reviewer behavior | `runtime/opencode/agents/vibe-reviewer.md` | Same verdicts and retry cap |
 | OpenCode APIs and setup | `08-OPENCODE-INTEGRATION.md` | Targeted adapter implementation |
 | Acceptance | `09-TEST-MATRIX.md` | Add coverage without weakening invariants |

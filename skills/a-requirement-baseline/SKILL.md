@@ -32,9 +32,9 @@ When a durable baseline is warranted, use `.vibe/requirements/<work>.md` (work s
 
 For complex work organize metadata (ID/version/status/dates), goal/actors/scope, domain-grouped rules and acceptance, constraints/quality attributes, non-goals, assumptions/open questions, related existing contracts, source/approval, change log and supersession metadata. This is a reference structure, not a required template for trivial work.
 
-When new information conflicts with an active baseline, create a change candidate; trace affected atoms, Tasks, code, tests, interfaces, migration and delivery risks. A local reversible decision may be resolved directly; B material recoverable decisions via Runtime `record_decision` or durable `.vibe/progress.md`; C product semantics, public interfaces, safety, data, cost or irreversible choices require user approval. Supersede only after acceptance and preserve the superseded version; never overwrite an `active` rule in place or mix another work item's rules into it.
+When new information conflicts with an active baseline, create a change candidate; trace affected atoms, Tasks, code, tests, interfaces, migration and delivery risks. A local reversible decision may be resolved directly; B material recoverable decisions live in durable `.vibe/progress.md`; C product semantics, public interfaces, safety, data, cost or irreversible choices require user approval. Supersede only after acceptance and preserve the superseded version; never overwrite an `active` rule in place or mix another work item's rules into it.
 
-Reference the baseline in Task `goal` and acceptance in `doneWhen` **before registration**. Registered criteria cannot be edited: compatible clarifications use `record_decision` in prepare/implement; if scope or acceptance changes materially, follow the supersession rule in `docs/06-AGENT-CONTRACT.md` and start a new Task with the approved criteria. Do not change frozen Policy. See `docs/03-STATE-MACHINE.md`. Update progress only for durable project-level changes. When a change is approved, reconcile affected current summaries and technical references; keep the prior baseline and supersession links. A code discrepancy is a finding, not authority to revise the rule.
+Reference the baseline in the delivered specification's goal and acceptance. When a later clarification changes scope or acceptance materially, follow the supersession rule in `docs/06-AGENT-CONTRACT.md` and publish a new baseline with the approved criteria; implementation-side registered criteria are Build's responsibility. Update progress only for durable project-level changes. When a change is approved, reconcile affected current summaries and technical references; keep the prior baseline and supersession links. A code discrepancy is a finding, not authority to revise the rule.
 
 ## Completion
 
@@ -42,4 +42,4 @@ Check against actual user confirmations/corrections and existing authority: uniq
 
 ## V2 operating rules
 
-Follow project `AGENTS.md` and effective Policy (frozen policy for existing Task work). Use Runtime lifecycle events, never edit registered Task JSON. Persist only warranted Task/Project Memory facts under the injected root and exact recovery path (`docs/05-MEMORY-CONTRACT.md`). Report evidence and limits; Main Agent owns strict review.
+Follow project `AGENTS.md` and the current Agent contract. Design owns requirement baselines and documents; Build owns implementation and verification. No Task registration or Reviewer invocation belongs here.

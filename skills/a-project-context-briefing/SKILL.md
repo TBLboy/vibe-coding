@@ -24,8 +24,8 @@ A brief gives another solver enough independent context to answer a specific que
 
 Lead with goal and exact question, then only relevant system context, expected/actual behavior, reproducible evidence, environment/constraints, prior attempts and unknowns. Adapt to the recipient's format; no compulsory seven-section document for a simple question. Check that a recipient who has not read the conversation can understand the request, distinguish facts from hypotheses, and know what response is needed.
 
-Return a standalone brief; when persistence is useful save under `.vibe/docs/briefs/<topic>.md` or the requested location. Do not paste the full brief into Project Memory. A related Task may reference the brief through a material `record_decision` in prepare/implement when appropriate; otherwise use an existing recovery note only for resumable unfinished work. Do not directly edit registered `nextAction` or create fake Task/Session records merely for a handoff. Follow the actual Runtime lifecycle.
+Return a standalone brief; when persistence is useful save under `.vibe/docs/briefs/<topic>.md` or the requested location. Do not paste the full brief into Project Memory. When the current role is `vibe-build`, a related Task may reference the brief through a material `record_decision` in prepare/implement; otherwise use an existing recovery note only for resumable unfinished work. Do not directly edit registered `nextAction` or create fake Task/Session records merely for a handoff. Follow the actual Runtime lifecycle.
 
 ## V2 operating rules
 
-Follow project `AGENTS.md` and effective Policy (frozen policy for existing Task work). Use Runtime lifecycle events, never edit registered Task JSON. Persist only warranted Task/Project Memory facts under the injected root and exact recovery path (`docs/05-MEMORY-CONTRACT.md`). Report evidence and limits; Main Agent owns strict review.
+Follow project `AGENTS.md` and the current Agent contract. This shared brief is evidence and handoff material; it does not grant Task, implementation or review authority.

@@ -23,10 +23,7 @@ change provider, user configuration or SSH settings as a side effect.
 
 Use the configured `WORKBENCH_URL`, confirmed SSH host/user, active service unit
 and actual code/data paths; do not infer the deployment from a hardcoded address.
-Previous personal deployment conventions (verify before use): `vibe-workbench.service`,
-code `/home/ubuntu/vibe-workbench`, database `/home/ubuntu/vibe-data/workspace.sqlite`,
-environment `/home/ubuntu/vibe-data/workbench.env`, SSH user `ubuntu`, port 22,
-service port 8443. These are hints, not authority to contact a host. Verify identity
+Read an authorized private deployment runbook if available. Treat previous deployment details as hints, not authority to contact a host. Verify identity
 and configuration without dumping environment values. Server settings are
 `TEAM_HOST`, `TEAM_PORT`, `TEAM_DB_PATH`, and paired `TEAM_TLS_CERT`/`TEAM_TLS_KEY`.
 The administrator token is `WORKBENCH_ADMIN_TOKEN` in process environment; if
@@ -117,4 +114,4 @@ affected scope, action taken, verification and next step; no new operations pane
 
 ## V2 operating rules
 
-Follow project `AGENTS.md` and effective Policy (frozen policy for existing Task work). Use Runtime lifecycle events, never edit registered Task JSON. Persist only warranted Task/Project Memory facts under the injected root and exact recovery path (`docs/05-MEMORY-CONTRACT.md`). Report evidence and limits; Main Agent owns strict review.
+Follow project `AGENTS.md` and the current Agent contract. Workbench operations belong to Build and require explicit user authorization; Design does not operate connections or invoke Reviewer.

@@ -60,7 +60,12 @@ Branch scope (`feat/team-workspace-plugin`): plugin tests and the shared contrac
 - `tests/team-context-notice.test.ts`: a failure reason is injected once, again only when it changes, cleared silently on recovery.
 - `tests/team-periodic-sync.test.ts`: 10s default, override, `0` disables, serialization, failure isolation.
 - `tests/task-adopt.test.ts`: `adopt` takes an intact synced Task, voids evidence and review permits; rejects hash mismatch, untracked path, missing manifest, terminal and invalid Tasks.
-- `tests/workspace-sync-duties.test.ts`: `vibe-main` route row and sync duties, `a-workspace-connect` Skill never persists the Key, tool surface is exactly five tools.
+- `tests/workspace-sync-duties.test.ts`: `vibe-build` route row and sync duties, `a-workspace-connect` Skill never persists the Key, tool surface is exactly five tools.
+- `tests/roles.test.ts`: implementation privileges use an allow-list (`vibe-build` only), sync eligibility uses a top-level/non-reviewer deny-list that a future primary Agent satisfies without edits, and a child Session never carries implementation authority.
+- `tests/runtime-integration.test.ts`: a `vibe-design` Session receives the memory root and recovery path but no mode, Task, Strict or reviewer policy; its mode command is rejected before minting a token and Task control is rejected. Missing identity, conflicting caller identity and child Sessions do not grant implementation authority. Same-Session role changes retain stored mode and frozen Task policy; an authorized background review is reconciled on the next Build continuation.
+- `tests/team-mirror.test.ts`: production context and completed-write hooks against a loopback Workbench fixture; Design and future primary Sessions sync without role-list edits, while child Sessions cannot schedule sync and non-Build/cross-root Sessions cannot administer the workspace. Periodic fallback is disabled in this test.
+- `tests/mode.test.ts`: non-implementation context omits mode, registered Task and Strict policy.
+- `tests/package-shape.test.ts`: exact Design-9 / Build-6 / shared-7 ownership, so swapping an exclusive Skill or mislabelling a shared one fails even when the counts still match.
 - `tests/workbench-e2e.test.ts`: real Workbench process and two independent plugin clients; bidirectional sync, conflict and `keep_local` resolution, delete propagation, no Key or admin token in output.
 
 Not covered: host delivery of `execute.after` (end-of-turn debounce) and real OpenCode plugin loading are unverified; Windows has no file-mode or symlink assertions.
@@ -253,14 +258,14 @@ The existing L1/L2 suite remains unchanged in scope. The installer regression al
 ## Project Memory knowledge quality refinement
 
 - Package-shape regression checks guard the installed contract reference, claim-specific authority, selective retrieval, timely canonical maintenance, Session isolation, indexed lessons and user-approved AGENTS.md. They are structural checks, not evidence of model compliance.
-- Template v3 retains the exact six files and empty Task/Session state; Workbench tests and local-init tests check content, version, server export equality, installed bytes and refusal to overwrite existing knowledge. The real two-device Workbench test checks identical blank bytes, requirement/lesson/index and recovery transfer and recovery deletion, plus existing import/conflict regression. No sync algorithm or Task schema changes.
+- Template v4 retains the exact seven files and empty Task/Session state; Workbench tests and local-init tests check content, version, server export equality, installed bytes and refusal to overwrite existing knowledge. The real two-device Workbench test checks identical blank bytes, requirement/lesson/index and recovery transfer and recovery deletion, plus existing import/conflict regression. No sync algorithm or Task schema changes.
 - Manual model acceptance: see `evaluations/README.md`, Project Memory section. No real model or cloud test is claimed by the above checks.
 
 
 ## Context efficiency (local structural and host boundaries)
 
 - `tests/mode.test.ts` checks every Session/frozen-policy pair with active and inactive pointers, exact encoded recovery path, deterministic rendering, reviewer exception, and strict gate language. `tests/runtime-integration.test.ts` also switches a live simulated adapter Session from strict to fast, checks both policy scopes, and verifies the existing strict Task can still authorize review. Existing lifecycle/permit/compacted-child rejection tests remain unchanged.
-- `tests/package-shape.test.ts` pins the compact footer for all 22 Skills, preserved UI-specific boundary, context/evidence guidance, native compaction recovery and unchanged compaction configuration. The installer continues to distribute current bytes without touching project memory or user model/provider configuration.
+- `tests/package-shape.test.ts` pins the role-specific V2 operating-rules footer for all 22 Skills, preserved UI-specific boundary, context/evidence guidance, native compaction recovery and unchanged compaction configuration. The installer continues to distribute current bytes without touching project memory or user model/provider configuration.
 - No automated assertion of model intelligence, token savings or provider cost. See the manual context efficiency scenarios in `evaluations/README.md`; use actual target-host usage and comparable successful outputs.
 
 ### Mode experience refinement
@@ -272,6 +277,9 @@ The existing L1/L2 suite remains unchanged in scope. The installer regression al
 
 ## Independent Reviewer refinement
 
-- `tests/reviewer-search.test.ts`: literal file/text location, artifact inventory, bounds, sensitive/generated/linked/nonregular paths, invalid scopes and no content in results.
+- `tests/reviewer-search.test.ts`: literal file/text location, artifact inventory, bounds, sensitive/generated/linked/nonregular paths, invalid scopes, and locator results that contain no file contents.
+- `tests/reviewer-search.test.ts`: bounded authorized artifact reads return line-numbered pages, pagination metadata, reject unsafe/non-artifact paths and reject oversized files before loading them.
+- `tests/reviewer-search.test.ts`: diff requests are restricted to authorized paths, resolve the declared target repository, include unstaged/untracked changes, paginate bytes, and report unavailable for non-Git projects.
+- `tests/artifact-evidence.test.ts`: scoped collection covers only declared repository targets and explicit dependencies, rejects unsafe targets, and refuses exclusions that would drop explicit artifacts or dependencies.
 - `tests/runtime-integration.test.ts`: production tool registration, consumed permit and host child identity/workspace, denied host permission and pre-read candidate check, later Session allow cannot grant prohibited Reviewer actions in the adapter hook, bound/terminal child and post-review denial, successful multiple-tool child completion. No new verdict or lifecycle state.
 - `tests/package-shape.test.ts`: exact default-deny Reviewer grants and professional review contract. These are local adapter and filesystem tests, not actual host authorization or model quality validation. Live evaluation must prove the installed tool can be called, permissions cannot be bypassed, and real material defects are found without preference-based findings.

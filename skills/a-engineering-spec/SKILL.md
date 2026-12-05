@@ -32,10 +32,10 @@ Specify only meaningful decisions and constraints; do not invent flags, metrics,
 
 ## Decisions, output and completion
 
-Use existing patterns where sound; record material recoverable deviations through Runtime `record_decision` or durable progress. Use `a-deep-research` for feasibility uncertainty, `a-architecture-decision` for unresolved structural tradeoffs and `a-business-clarify` for genuine semantic ambiguity. Mark assumptions, validation plan and blocking questions; C decisions require user approval before affected implementation. No silent scope changes or frozen criteria edits.
+Use existing patterns where sound; record material recoverable deviations in the spec or durable progress. Use `a-deep-research` for feasibility uncertainty, `a-architecture-decision` for unresolved structural tradeoffs and `a-business-clarify` for genuine semantic ambiguity. Mark assumptions, validation plan and blocking questions; C decisions require user approval before affected implementation. No silent scope changes or frozen criteria edits.
 
-Return inline spec for small work or `.vibe/docs/specs/<task-id>.md` (or meaningful work slug before a Task exists) when durable. Under strict policy capture scope, acceptance and material technical decisions before substantial implementation. A complete spec connects approved rules to real ownership/wiring and observable acceptance, describes relevant failures and compatibility, and leaves no material product or technical ambiguity hidden. Do not claim the design is implemented or verified.
+Return inline spec for small work or `.vibe/docs/specs/<task-id>.md` (or meaningful work slug before a Task exists) when durable. Capture scope, acceptance and material technical decisions before substantial implementation. A complete spec connects approved rules to real ownership/wiring and observable acceptance, describes relevant failures and compatibility, and leaves no material product or technical ambiguity hidden. Do not claim the design is implemented or verified.
 
 ## V2 operating rules
 
-Follow project `AGENTS.md` and effective Policy (frozen policy for existing Task work). Use Runtime lifecycle events, never edit registered Task JSON. Persist only warranted Task/Project Memory facts under the injected root and exact recovery path (`docs/05-MEMORY-CONTRACT.md`). Report evidence and limits; Main Agent owns strict review.
+Follow project `AGENTS.md` and the current Agent contract. Design owns the specification; Build owns implementation, verification and the existing strict review gate. Do not register Tasks or submit verification from Design.

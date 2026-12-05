@@ -16,7 +16,7 @@ A Session has one mode:
 
 A new Session defaults to `balanced`. The mode remains active for that OpenCode Session until the user explicitly changes it. The plugin stores it by OpenCode `sessionID`; it is not stored in project progress files. Mode commands are queued, so they do not interrupt the currently running action.
 
-Only the native slash commands `/fast`, `/balanced`, and `/strict` change the mode. Each may be used alone or with trailing task text:
+Only the native slash commands `/fast`, `/balanced`, and `/strict` change the mode, and only in the implementing Session. Each may be used alone or with trailing task text:
 
 - `/fast` — switch mode and briefly confirm; do not start a task.
 - `/strict change the database schema` — switch mode, confirm briefly, and execute the supplied request in the same turn.
@@ -25,7 +25,7 @@ Ordinary prose, quoted strings, code blocks, model output, and words such as “
 
 ## 3. Mode behavior
 
-All modes use the same Agent, Skills and Project Memory. Mode selects engineering process and quality gates, not intelligence or permissions to skip correctness. Ordinary consultation, explanation and read-only investigation without a durable deliverable or tracking need do not create a Task or invoke a reviewer in any mode. This includes preliminary investigation for a possible future change; implementation or an agreed durable engineering deliverable is different. Do not recast actual implementation as consultation to bypass strict review. A registered Task always follows its own frozen policy.
+All modes govern the implementing Agent (`vibe-build`) and share the same Skills and Project Memory. A design Session receives shared project facts only: no mode, Task, Strict or reviewer policy. Mode selects engineering process and quality gates, not intelligence or permissions to skip correctness. Ordinary consultation, explanation and read-only investigation without a durable deliverable or tracking need do not create a Task or invoke a reviewer in any mode. This includes preliminary investigation for a possible future change; implementation or an agreed durable engineering deliverable is different. Do not recast actual implementation as consultation to bypass strict review. A registered Task always follows its own frozen policy.
 
 ### Fast
 
