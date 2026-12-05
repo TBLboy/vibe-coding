@@ -294,5 +294,9 @@ The existing L1/L2 suite remains unchanged in scope. The installer regression al
 
 ### Engineering specification specialist
 
-- Package and installer tests cover four managed Agents, role routing and preservation of user edits.
-- Live target-host checks remain necessary for permission enforcement, delegation, model inheritance and specialist behavior; static frontmatter tests do not prove those behaviors.
+- `tests/package-shape.test.ts` checks the Specialist's deny-first permissions, exact six-Skill allowlist, Design's single-child permission, role-specific routing and documentation topology.
+- Installer tests cover all four managed Agent files, including preservation of user-edited managed files and stale-file ownership behavior.
+- Static tests do not prove model behavior or host permission enforcement.
+- Live target-host checks must verify Design → Specialist delegation, Build → Reviewer strict authorization, Reviewer/Specialist mutual isolation, child model inheritance, background completion, normal source reads, known secret/private-memory read denials, Skill allowlisting, and the absence of shell/grep/Task/Memory/workspace/nested-Agent access.
+- The Specialist's `glob` permission is not a hard project-root boundary because OpenCode matches `glob` permission against the requested pattern rather than its separate `path` argument. Its spec-write path permission also cannot distinguish creating a new file from overwriting an existing file because `edit` covers edit/write/patch. Both limitations require explicit disposable-project host tests; prompt instructions are not hard enforcement.
+- Real-model behavior cases from the Stage 04 checkpoint remain to be run with a fixed model and disposable repositories. Local package tests and static assertions are not a substitute.

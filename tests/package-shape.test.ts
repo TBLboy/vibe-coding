@@ -485,3 +485,26 @@ test("mode experience keeps strict execution gates and ordinary consultation bou
   assert.match(readNormalized("skills/a-engineering-landing/SKILL.md"), /In a strict Session, register implementation before edits, even for small changes/);
   assert.match(readNormalized("skills/a-verification/SKILL.md"), /All registered strict Tasks require review even for quick work/);
 });
+
+
+test("current documentation describes the four-Agent topology and current Task boundary", () => {
+  const readme = readNormalized("README.md");
+  const start = readNormalized("docs/00-START-HERE.md");
+  const architecture = readNormalized("docs/02-ARCHITECTURE.md");
+  const brief = readNormalized("NEXT_AGENT_BRIEF.md");
+  const integration = readNormalized("docs/08-OPENCODE-INTEGRATION.md");
+
+  for (const text of [readme, start, architecture, brief, integration]) {
+    assert.match(text, /vibe-engineering-spec/);
+    assert.match(text, /vibe-reviewer/);
+  }
+  assert.match(readme, /two primary Agents[\s\S]*two bounded subagents/);
+  assert.doesNotMatch(readme, /two V2 Agents|no dynamic subagent architecture/);
+  assert.match(start, /two primary Agent roles and two bounded subagents/);
+  assert.match(architecture, /vibe-design[\s\S]*vibe-engineering-spec/);
+  assert.match(architecture, /vibe-build[\s\S]*vibe-reviewer/);
+  assert.match(brief, /Current Task \/ step-planning boundary — unresolved product alignment/);
+  assert.match(brief, /does not yet realize that model/);
+  assert.match(integration, /vibe-design` may invoke only `vibe-engineering-spec/);
+  assert.match(integration, /vibe-build` may invoke only `vibe-reviewer/);
+});
