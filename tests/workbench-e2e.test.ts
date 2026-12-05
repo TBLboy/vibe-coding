@@ -44,7 +44,10 @@ test('two devices converge through a real Workbench: sync, conflict, delete', { 
     child.once('exit', (code) => rej(new Error('server exited ' + code + ': ' + err)));
   });
   const serverUrl = 'http://127.0.0.1:' + port;
-  const created = await fetch(serverUrl + '/api/workspaces', { method: 'POST', headers: { authorization: 'Bearer ' + ADMIN, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'E2E' }) });
+  const nodeResponse = await fetch(serverUrl + '/api/org/nodes', { method: 'POST', headers: { authorization: 'Bearer ' + ADMIN, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'E2E root' }) });
+  assert.equal(nodeResponse.status, 201);
+  const { node } = (await nodeResponse.json()) as { node: { id: string } };
+  const created = await fetch(serverUrl + '/api/workspaces', { method: 'POST', headers: { authorization: 'Bearer ' + ADMIN, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'E2E', orgNodeId: node.id }) });
   assert.equal(created.status, 201);
   const { key } = (await created.json()) as { key: string };
 
