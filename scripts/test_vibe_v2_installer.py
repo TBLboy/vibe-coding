@@ -41,6 +41,8 @@ class InstallerTests(unittest.TestCase):
             self.assertIn("user-plugin", installed["plugin"])
             self.assertIn(installer.PLUGIN_SPEC, installed["plugin"])
             self.assertEqual(installed["default_agent"], "vibe-build")
+            for name in installer.AGENT_FILES:
+                self.assertEqual((home / "agents" / name).read_bytes(), (ROOT / "runtime" / "opencode" / "agents" / name).read_bytes())
             self.assertTrue(installed["agents"]["plan"]["disabled"])
             for agent_id in ("build", "general", "explore"):
                 self.assertTrue(installed["agents"][agent_id]["hidden"], agent_id)
@@ -71,6 +73,7 @@ class InstallerTests(unittest.TestCase):
             restored = json.loads((home / "opencode.json").read_text(encoding="utf-8"))
             self.assertEqual(restored, original)
             self.assertFalse((home / installer.STATE_FILE).exists())
+            self.assertFalse((home / "agents" / "vibe-engineering-spec.md").exists())
             self.assertFalse((home / "skills" / "a-verification" / "SKILL.md").exists())
             self.assertFalse(any(path.is_file() for path in (home / ui_root).rglob("*")))
 
@@ -78,8 +81,10 @@ class InstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary) / "opencode"
             installer.install(ROOT, home)
-            changed = home / "agents" / "vibe-build.md"
+            changed = home / "agents" / "vibe-engineering-spec.md"
             changed.write_text("user change", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "unowned or user-modified"):
+                installer.install(ROOT, home)
             installer.uninstall(home)
             self.assertTrue(changed.exists())
 

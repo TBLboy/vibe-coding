@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 
 STATE_FILE = ".vibe-v2-installation-state.json"
 PLUGIN_SPEC = "./runtime/opencode/plugins/vibe-v2"
-AGENT_FILES = ("vibe-build.md", "vibe-design.md", "vibe-reviewer.md")
+AGENT_FILES = ("vibe-build.md", "vibe-design.md", "vibe-reviewer.md", "vibe-engineering-spec.md")
 # Built-in OpenCode agents this layer replaces. `plan` duplicates the Session-mode
 # idea while being unable to edit files, so it is removed outright. `build`,
 # `general` and `explore` are superseded by vibe-build and vibe-reviewer, but `build`

@@ -38,6 +38,8 @@ Stable user-approved project rules, business invariants and engineering constrai
 
 ## docs/
 
+When a durable step plan is useful, Design records it in `.vibe/docs/plans/<work-slug>.md`. It is a plan, not Runtime Task state; Build registers Tasks when work starts.
+
 Purpose: durable technical knowledge and supporting documents — architecture rationale, engineering specs, paper/research notes, context briefs, design sketches, meeting notes. Record material mechanisms, constraints, tradeoffs, consequences and evidence, plus the conditions that would invalidate a decision. Keep current guidance distinct from proposals and history; use progress references for important documents rather than a new index. Skills that produce such documents default here (`.vibe/docs/<topic>.md` or `.vibe/docs/<area>/…`) unless the user or `AGENTS.md` names another location. Nothing in `docs/` is read automatically; retrieve relevant documents on demand. It carries no Runtime lifecycle rules and is never a substitute for `progress.md`, a requirement baseline, or a Task record.
 
 ## requirements/

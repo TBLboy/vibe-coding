@@ -186,6 +186,7 @@ test("every routed Skill is triggerable in the user's language, not only in Engl
   // be answered by an improvised parallel flow.
   const build = readNormalized("runtime/opencode/agents/vibe-build.md");
   const design = readNormalized("runtime/opencode/agents/vibe-design.md");
+  const specialist = readNormalized("runtime/opencode/agents/vibe-engineering-spec.md");
   const cjk = /[\u4e00-\u9fff]/;
   const rowsOf = (text: string, label: string) => {
     const routing = text.split("## V2 capability Skill routing")[1];
@@ -194,21 +195,25 @@ test("every routed Skill is triggerable in the user's language, not only in Engl
     return routing.split("\n").filter((line) => /^\|.*`[^`]+`.*\|$/.test(line));
   };
   const buildRows = rowsOf(build, "vibe-build");
-  const designRows = rowsOf(design, "vibe-design");
+  const designRows = rowsOf(design, "vibe-design").filter(line => !line.includes("Delegate to `vibe-engineering-spec`"));
+  const specialistRows = rowsOf(specialist, "vibe-engineering-spec");
   const ids = (rows: string[]) => rows.map((row) => row.split("`")[1]);
-  const buildIds = ids(buildRows), designIds = ids(designRows);
-  assert.deepEqual([...new Set([...buildIds, ...designIds])].sort(), [...V2_SKILLS].sort(), "route union must cover all Skills");
+  const buildIds = ids(buildRows), designIds = ids(designRows), specialistIds = ids(specialistRows);
+  assert.deepEqual([...new Set([...buildIds, ...designIds, ...specialistIds])].sort(), [...V2_SKILLS].sort(), "route union must cover all Skills");
   // Exact ownership, not just counts: swapping two exclusive Skills or mislabelling
   // a shared one must fail the package check (SKL-01, SKL-02).
-  const designOnly = ["a-business-clarify", "a-requirement-baseline", "a-architecture-decision", "a-engineering-spec", "a-task-decompose", "a-business-code-align", "a-deep-research", "a-paper-reading", "b-ui-design"];
+  const designOnly = ["a-business-clarify", "a-requirement-baseline", "a-task-decompose", "a-business-code-align", "a-paper-reading", "b-ui-design"];
+  const specialistOnly = ["a-architecture-decision", "a-engineering-spec"];
   const buildOnly = ["a-workspace-connect", "a-engineering-landing", "a-verification", "b-branch-engineering-review", "b-workbench-remote-ops", "b-skill-authoring"];
-  const shared = ["a-codebase-onboarding", "b-project-structure-survey", "b-source-code-tutoring", "b-scenario-product-walkthrough", "a-project-context-briefing", "a-retrospective", "b-web-research-tooling"];
-  assert.deepEqual([...designOnly, ...buildOnly, ...shared].sort(), [...V2_SKILLS].sort(), "ownership sets must partition the managed Skills");
+  const shared = ["a-codebase-onboarding", "b-project-structure-survey", "b-source-code-tutoring", "b-scenario-product-walkthrough", "a-project-context-briefing", "a-retrospective", "b-web-research-tooling", "a-deep-research"];
+  assert.deepEqual([...designOnly, ...specialistOnly, ...buildOnly, ...shared].sort(), [...V2_SKILLS].sort(), "ownership sets must partition the managed Skills");
   assert.deepEqual(buildIds.filter(id => !shared.includes(id)).sort(), [...buildOnly].sort(), "Build-exclusive routes");
   assert.deepEqual(designIds.filter(id => !shared.includes(id)).sort(), [...designOnly].sort(), "Design-exclusive routes");
+  assert.deepEqual(specialistIds.filter(id => !shared.includes(id)).sort(), [...specialistOnly].sort(), "specialist-exclusive routes");
+  assert.deepEqual(specialistIds.filter(id => shared.includes(id)).sort(), ["a-codebase-onboarding", "b-project-structure-survey", "b-web-research-tooling", "a-deep-research"].sort());
   for (const id of shared) assert.ok(buildIds.includes(id) && designIds.includes(id), `${id} must be shared`);
   for (const id of V2_SKILLS) {
-    const row = [...buildRows, ...designRows].find((line) => line.includes("`" + id + "`"));
+    const row = [...buildRows, ...designRows, ...specialistRows].find((line) => line.includes("`" + id + "`"));
     assert.ok(row, `${id} must be routed`);
     const trigger = row.split("|")[1] ?? "";
     assert.match(trigger, cjk, `${id}: the routing trigger needs a Chinese alias`);
@@ -225,6 +230,24 @@ test("every routed Skill is triggerable in the user's language, not only in Engl
   assert.match(route("b-workbench-remote-ops"), /操作 Workbench/);
   assert.match(route("a-workspace-connect"), /初始化项目/);
   assert.match(readNormalized("skills/a-workspace-connect/SKILL.md").split("\n")[2], /本地初始化.*离线初始化/);
+});
+
+test("specialist permissions deny dangerous actions and restrict delegation", () => {
+  const specialist = readNormalized("runtime/opencode/agents/vibe-engineering-spec.md");
+  const design = readNormalized("runtime/opencode/agents/vibe-design.md");
+  const frontmatter = specialist.split("---")[1];
+  assert.match(frontmatter, /mode: subagent/);
+  assert.doesNotMatch(frontmatter, /^model:/m);
+  const rules = [...frontmatter.matchAll(/  - action: "?([^"\n]+)"?\n    resource: "?([^"\n]+)"?\n    effect: (allow|deny|ask)/g)].map(m => ({action:m[1], resource:m[2], effect:m[3]}));
+  assert.deepEqual(rules[0], {action:"*", resource:"*", effect:"deny"});
+  for (const action of ["shell", "grep", "subagent", "external_directory"]) {
+    assert.ok(rules.some(r => r.action === action && r.resource === "*" && r.effect === "deny"), action);
+    assert.ok(!rules.some(r => r.action === action && r.effect === "allow"), action);
+  }
+  assert.deepEqual(rules.filter(r => r.action === "skill" && r.effect === "allow").map(r => r.resource).sort(), ["a-engineering-spec", "a-architecture-decision", "a-codebase-onboarding", "b-project-structure-survey", "a-deep-research", "b-web-research-tooling"].sort());
+  assert.deepEqual(rules.filter(r => r.action === "edit").map(r => [r.resource, r.effect]), [["*", "deny"], [".vibe/docs/specs/*", "allow"]]);
+  for (const path of [".vibe/tasks/*", ".vibe/sessions/*", ".vibe/.sync/*", "**/.env"]) assert.ok(rules.some(r => r.action === "read" && r.resource === path && r.effect === "deny"), path);
+  assert.match(design, /action: subagent\n    resource: "\*"\n    effect: deny\n  - action: subagent\n    resource: vibe-engineering-spec\n    effect: allow/);
 });
 
 test("memory contract defines per-work requirement baselines with an index", () => {
@@ -345,7 +368,7 @@ test("knowledge Skills preserve research evidence, privacy and Runtime-owned mem
   for (const id of ["a-deep-research", "a-paper-reading", "a-project-context-briefing"]) {
     assert.doesNotMatch(body(id), /in the active Task JSON `decisions`|from the Task `nextAction`/);
   }
-  assert.match(body("a-deep-research"), /implementation-side lifecycle changes belong to `vibe-build`/);
+  assert.match(body("a-deep-research"), /implementation-side lifecycle changes belong to `vibe-build`/i);
   assert.match(body("a-paper-reading"), /hand implementation-side adoption to `vibe-build`/);
   assert.match(body("a-project-context-briefing"), /`record_decision` in prepare\/implement/);
   assert.match(body("a-project-context-briefing"), /current role is `vibe-build`/);

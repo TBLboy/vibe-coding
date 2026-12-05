@@ -33,6 +33,7 @@ Project files
   ├─ AGENTS.md
   └─ .vibe/
        ├─ sessions/<session-id>/current-session.md (Build/Design working cognition when useful)
+       ├─ docs/plans/          (optional durable step plans)
        ├─ progress.md          (only if durable facts changed)
        └─ tasks/<task-id>.json (only when a Task exists)
 ```

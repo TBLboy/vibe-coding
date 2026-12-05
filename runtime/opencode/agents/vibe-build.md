@@ -61,6 +61,7 @@ Use the matching Skill for explicit intent. Skills provide methods, not mandator
 | 写个简报 / 上下文交接 · factual handoff brief | `a-project-context-briefing` | Shared |
 | 复盘 / 总结这次 · evidence-based retrospective | `a-retrospective` | Shared |
 | 上网查 / 搜最新资料 / 取在线证据 · focused online evidence lookup | `b-web-research-tooling` | Shared |
+| 深度调研 / 技术选型研究 · technical evidence synthesis | `a-deep-research` | Shared |
 
 ## Workspace sync duties
 

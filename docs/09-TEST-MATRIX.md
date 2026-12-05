@@ -291,3 +291,8 @@ The existing L1/L2 suite remains unchanged in scope. The installer regression al
 - `tests/artifact-evidence.test.ts`: scoped collection covers only declared repository targets and explicit dependencies, rejects unsafe targets, and refuses exclusions that would drop explicit artifacts or dependencies.
 - `tests/runtime-integration.test.ts`: production tool registration, consumed permit and host child identity/workspace, denied host permission and pre-read candidate check, later Session allow cannot grant prohibited Reviewer actions in the adapter hook, bound/terminal child and post-review denial, successful multiple-tool child completion. No new verdict or lifecycle state.
 - `tests/package-shape.test.ts`: exact default-deny Reviewer grants and professional review contract. These are local adapter and filesystem tests, not actual host authorization or model quality validation. Live evaluation must prove the installed tool can be called, permissions cannot be bypassed, and real material defects are found without preference-based findings.
+
+### Engineering specification specialist
+
+- Package and installer tests cover four managed Agents, role routing and preservation of user edits.
+- Live target-host checks remain necessary for permission enforcement, delegation, model inheritance and specialist behavior; static frontmatter tests do not prove those behaviors.

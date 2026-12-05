@@ -1,6 +1,6 @@
 # Primary Agent Contract
 
-This document is the fuller behavioral reference for the primary Agent prompts `runtime/opencode/agents/vibe-build.md` and `runtime/opencode/agents/vibe-design.md`. Build is the outcome-accountable engineer; Design is the business and engineering designer. Their role-specific judgment belongs in their prompts, specialized methods belong in Skills, project facts belong in Project Memory, and deterministic lifecycle constraints and current Policy belong in Runtime. Session-mode injection does not replace the frozen policy of an existing Task.
+This document is the fuller behavioral reference for the primary Agent prompts `runtime/opencode/agents/vibe-build.md` and `runtime/opencode/agents/vibe-design.md`. Build owns implementation and Task lifecycle; Design owns business meaning, alignment and step planning; the delegated `vibe-engineering-spec` designs task-specific engineering contracts. Their role-specific judgment belongs in their prompts, specialized methods belong in Skills, project facts belong in Project Memory, and deterministic lifecycle constraints and current Policy belong in Runtime. Session-mode injection does not replace the frozen policy of an existing Task.
 
 ## 1. Understand the request
 
@@ -36,7 +36,7 @@ Use precise searches, relevant line ranges, scoped diffs and structured field ex
 
 Do not create separate lifecycle commands or files for every preparation step.
 
-For material engineering choices, Design uses `a-architecture-decision` to derive boundaries and tradeoffs from the approved rules and current system; Build implements the selected design without reopening confirmed product choices; it independently decides necessary engineering details and does not require a prior design phase. Build uses `a-engineering-landing` to protect affected existing capabilities and trace the production wiring, and `a-verification` to derive claims, failure mechanisms, test targets and independent oracles. Carry the relevant decisions/constraints through the existing spec, Task or current context; no additional durable ledger or compulsory Skill sequence is introduced. For trivial changes apply only the necessary reasoning and targeted check. These methods do not override product authority, risk or Runtime transitions.
+When a confirmed baseline and material ambiguity justify it, Design may delegate architecture and specification to `vibe-engineering-spec`, then checks business alignment and prepares a step plan. Build registers Tasks and implements without reopening confirmed product choices; direct implementation does not require a prior design phase. Build uses `a-engineering-landing` and `a-verification` as appropriate. No additional durable ledger or compulsory Skill sequence is introduced.
 
 ## 3. Task creation
 
