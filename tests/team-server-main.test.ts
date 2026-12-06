@@ -50,7 +50,9 @@ test("production entrypoint serves the API and never prints the admin token", { 
   const base = `http://127.0.0.1:${s.port}`;
   assert.equal((await fetch(base + "/api/healthz")).status, 200);
   assert.equal((await fetch(base + "/api/workspaces")).status, 401);
-  const created = await fetch(base + "/api/workspaces", { method: "POST", headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" }, body: JSON.stringify({ name: "E2E" }) });
+  const seedNode = await fetch(base + "/api/org/nodes", { method: "POST", headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" }, body: JSON.stringify({ name: "Seed" }) });
+  const node = await seedNode.json() as { node: { id: string } };
+  const created = await fetch(base + "/api/workspaces", { method: "POST", headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" }, body: JSON.stringify({ name: "E2E", orgNodeId: node.node.id }) });
   assert.equal(created.status, 201);
   const body = await created.json() as { key: string; workspace: { type: string } };
   assert.equal(body.workspace.type, "engineering-dev");

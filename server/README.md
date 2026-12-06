@@ -26,9 +26,9 @@ The startup line reports `adminToken: configured`. The data directory must be ow
 
 Admin routes:
 
-- `POST /api/workspaces` with `{name, type?}` creates a workspace (default type `engineering-dev`), writes the type template files and returns `{workspace, key}`. Unknown type: 422 `unsupported_type`.
+- `POST /api/workspaces` with `{name, orgNodeId, type?}` creates a workspace (default type `engineering-dev`), writes the type template files and returns `{workspace, key}`. `orgNodeId` is required and must identify an existing organization node. Unknown type: 422 `unsupported_type`.
 - `POST /api/workspaces/import` with `{name,type,files:[{path,content}]}` creates a workspace and Key atomically, using exactly the supplied files; AGENTS.md and .vibe/progress.md required. 32 MiB encoded body, 1 MiB per file. No automatic retry on unknown result.
-- `GET /api/workspaces`, `GET /api/workspaces/{id}`, `PATCH /api/workspaces/{id}` (rename), `DELETE /api/workspaces/{id}` (archive: data kept, Key stops working).
+- `GET /api/workspaces`, `GET /api/workspaces/{id}`, `PATCH /api/workspaces/{id}` (rename and/or set `orgNodeId` to an existing node or `null`), `DELETE /api/workspaces/{id}?confirm=archive_workspace` (archive: data kept, Key stops working).
 - `GET /api/workspaces/{id}/key` returns the current Key and requires the admin credential; archived workspaces return 404.
 
 Key routes:
@@ -36,7 +36,7 @@ Key routes:
 - `POST /api/connect` validates the Key and returns the workspace.
 - `GET /api/workspaces/{id}/changes?since=0&limit=200` replays the change feed with no sequence gaps (includes tombstones).
 - `GET/PUT/DELETE /api/workspaces/{id}/documents/{path}`. Mutations require `If-Match` (new path `0`); PUT body is `{content}` (UTF-8, at most 1 MiB). Conflicts return 409 with `currentVersion` and `currentHash`.
-- Valid paths: `AGENTS.md` or anything under `.vibe/`, except the device-private `.vibe/.sync/` (case-insensitive) and unsafe/colliding cross-platform paths. Document PUT JSON is capped at 7 MiB; normal requests remain 2 MiB.
+- Valid paths: `AGENTS.md`, anything under `.vibe/` except the device-private `.vibe/.sync/`, or paths with the exact `.opencode/skill/` prefix; unsafe/colliding cross-platform paths are rejected. The `.vibe/.sync/` device-private check is case-insensitive. Document PUT JSON is capped at 7 MiB; normal requests remain 2 MiB.
 - An archived workspace answers 410 `workspace_archived`.
 
 Health: `GET /api/healthz`. Request logs contain route, status and timing only, never bodies, headers or credentials.

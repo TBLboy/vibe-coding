@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { hashToken } from "../domain/secrets.ts";
 
-export const CURRENT_SCHEMA_VERSION = 6;
+export const CURRENT_SCHEMA_VERSION = 7;
 
 export interface Migration {
   version: number;
@@ -260,6 +260,80 @@ export const MIGRATIONS: readonly Migration[] = [
         update.run(secret, hashToken(secret), row.workspace_id);
       }
       db.exec("CREATE UNIQUE INDEX workspace_key_secret_idx ON workspace_key(secret)");
+    },
+  },
+  {
+    // v7: personal organization tree and organization knowledge storage.
+    version: 7,
+    apply(db) {
+      db.exec(`
+        CREATE TABLE org_node (
+          id TEXT PRIMARY KEY,
+          parent_id TEXT REFERENCES org_node(id),
+          name TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT
+        );
+        CREATE INDEX org_node_parent_idx ON org_node(parent_id);
+
+        CREATE TABLE org_knowledge (
+          id TEXT PRIMARY KEY,
+          node_id TEXT NOT NULL REFERENCES org_node(id),
+          kind TEXT NOT NULL CHECK (kind IN ('skill','rule','doc')),
+          title TEXT NOT NULL,
+          slug TEXT,
+          file_name TEXT,
+          revision INTEGER NOT NULL DEFAULT 1,
+          content_hash TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT
+        );
+        CREATE INDEX org_knowledge_node_idx ON org_knowledge(node_id, created_at);
+
+        CREATE TABLE org_knowledge_file (
+          knowledge_id TEXT NOT NULL REFERENCES org_knowledge(id) ON DELETE CASCADE,
+          path TEXT NOT NULL,
+          content TEXT NOT NULL,
+          content_hash TEXT NOT NULL,
+          PRIMARY KEY (knowledge_id, path)
+        );
+
+        CREATE TABLE org_source (
+          id TEXT PRIMARY KEY,
+          workspace_id TEXT NOT NULL REFERENCES workspace(id) ON DELETE CASCADE,
+          knowledge_id TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('skill','rule','doc')),
+          node_id TEXT,
+          baseline_hash TEXT NOT NULL,
+          baseline_revision INTEGER NOT NULL,
+          workspace_path TEXT NOT NULL,
+          imported_at TEXT NOT NULL,
+          detached_at TEXT
+        );
+        CREATE UNIQUE INDEX org_source_active_idx
+          ON org_source(workspace_id, knowledge_id) WHERE detached_at IS NULL;
+        CREATE INDEX org_source_workspace_idx ON org_source(workspace_id, imported_at);
+
+        CREATE TABLE org_source_file (
+          source_id TEXT NOT NULL REFERENCES org_source(id) ON DELETE CASCADE,
+          path TEXT NOT NULL,
+          content TEXT NOT NULL,
+          content_hash TEXT NOT NULL,
+          PRIMARY KEY (source_id, path)
+        );
+
+        CREATE TABLE admin_request (
+          key TEXT PRIMARY KEY,
+          request_hash TEXT NOT NULL,
+          status INTEGER NOT NULL,
+          response_json TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+
+        ALTER TABLE workspace ADD COLUMN org_node_id TEXT;
+      `);
     },
   },
 ];

@@ -9,10 +9,15 @@ import { ApiError } from "../server/http/errors.ts";
 
 const NOW = Date.parse("2026-11-27T00:00:00.000Z");
 
+function seedNode(store: ReturnType<typeof openTeamDatabase>, id = "node_seed"): string {
+  store.db.exec(`INSERT INTO org_node (id,parent_id,name,created_at,updated_at) VALUES ('${id}',NULL,'Seed','2026-11-27T00:00:00.000Z','2026-11-27T00:00:00.000Z')`);
+  return id;
+}
+
 test("create defaults to engineering-dev and writes exactly the template files", () => {
   const store = openTeamDatabase(":memory:");
   try {
-    const { workspace, key } = createWorkspace(store, { name: "My Work" }, NOW);
+    const { workspace, key } = createWorkspace(store, { name: "My Work", orgNodeId: seedNode(store) }, NOW);
     assert.equal(workspace.type, "engineering-dev");
     assert.equal(findWorkspaceByKey(store, key)?.workspaceId, workspace.id);
     const batch = getChanges(store, { workspaceId: workspace.id, since: 0 });
@@ -27,16 +32,17 @@ test("create defaults to engineering-dev and writes exactly the template files",
 test("unknown type is rejected with 422 and creates nothing", () => {
   const store = openTeamDatabase(":memory:");
   try {
-    assert.throws(() => createWorkspace(store, { name: "x", type: "nope" }, NOW),
+    assert.throws(() => createWorkspace(store, { name: "x", type: "nope", orgNodeId: seedNode(store) }, NOW),
       (e) => e instanceof ApiError && e.status === 422 && e.code === "unsupported_type");
     assert.equal(listWorkspaces(store).length, 0);
+    assert.throws(() => createWorkspace(store, { name: "x" }, NOW), (e) => e instanceof ApiError && e.status === 422);
   } finally { store.close(); }
 });
 
 test("rename and archive: archived space leaves the list and its Key reports archived", () => {
   const store = openTeamDatabase(":memory:");
   try {
-    const { workspace, key } = createWorkspace(store, { name: "A" }, NOW);
+    const { workspace, key } = createWorkspace(store, { name: "A", orgNodeId: seedNode(store) }, NOW);
     assert.equal(renameWorkspace(store, workspace.id, { name: "B" }).name, "B");
     archiveWorkspace(store, workspace.id, NOW + 1);
     assert.deepEqual(listWorkspaces(store), []);

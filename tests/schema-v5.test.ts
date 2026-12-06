@@ -6,7 +6,7 @@ import { CURRENT_SCHEMA_VERSION } from "../server/store/schema.ts";
 test("schema v5 drops the team model and keeps document storage", () => {
   const store = openTeamDatabase(":memory:");
   try {
-    assert.equal(CURRENT_SCHEMA_VERSION, 6);
+    assert.equal(CURRENT_SCHEMA_VERSION, 7);
     const tables = (store.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name);
     for (const t of ["workspace", "workspace_key", "document", "document_version", "change", "workspace_seq", "idempotency"]) {
       assert.ok(tables.includes(t), `missing ${t}`);

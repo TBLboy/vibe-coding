@@ -8,6 +8,7 @@ const ADMIN = 'a'.repeat(40);
 
 async function harness(t: { after(fn: () => void): void }) {
   const store = openTeamDatabase(':memory:');
+  store.db.exec("INSERT INTO org_node (id,parent_id,name,created_at,updated_at) VALUES ('node_seed',NULL,'Seed','2026-11-27T00:00:00.000Z','2026-11-27T00:00:00.000Z')");
   const server = createTeamServer(store, { adminToken: ADMIN });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => { server.closeAllConnections(); server.close(); store.close(); });
@@ -20,7 +21,7 @@ async function harness(t: { after(fn: () => void): void }) {
     });
     return { status: res.status, json: (await res.json()) as any };
   };
-  const create = async (name = 'W') => (await call('/api/workspaces', ADMIN, { method: 'POST', body: { name } })).json as { workspace: { id: string }; key: string };
+  const create = async (name = 'W') => (await call('/api/workspaces', ADMIN, { method: 'POST', body: { name, orgNodeId: 'node_seed' } })).json as { workspace: { id: string }; key: string };
   return { call, create };
 }
 
@@ -28,7 +29,7 @@ test('admin routes: credentials, default type, unsupported type, Key is the wron
   const h = await harness(t);
   assert.equal((await h.call('/api/workspaces', null)).status, 401);
   assert.equal((await h.call('/api/workspaces', 'wrong')).status, 401);
-  const c = await h.call('/api/workspaces', ADMIN, { method: 'POST', body: { name: 'W' } });
+  const c = await h.call('/api/workspaces', ADMIN, { method: 'POST', body: { name: 'W', orgNodeId: 'node_seed' } });
   assert.equal(c.status, 201);
   assert.equal(c.json.workspace.type, 'engineering-dev');
   const currentKey = await h.call('/api/workspaces/' + c.json.workspace.id + '/key', ADMIN);
@@ -36,7 +37,7 @@ test('admin routes: credentials, default type, unsupported type, Key is the wron
   assert.equal(currentKey.json.key, c.json.key);
   assert.equal((await h.call('/api/workspaces', c.json.key)).status, 403);
   assert.equal((await h.call('/api/workspaces', ADMIN)).json.workspaces.length, 1);
-  const bad = await h.call('/api/workspaces', ADMIN, { method: 'POST', body: { name: 'x', type: 'nope' } });
+  const bad = await h.call('/api/workspaces', ADMIN, { method: 'POST', body: { name: 'x', type: 'nope', orgNodeId: 'node_seed' } });
   assert.equal(bad.status, 422);
   assert.equal(bad.json.error.code, 'unsupported_type');
 });
@@ -68,10 +69,15 @@ test('workspace routes: connect, template changes, If-Match, tombstone, path rul
   assert.equal((await h.call(ws + '/changes?since=0', other.key)).status, 403);
 });
 
-test('archive: Key stops working with 410 and the space leaves the list', async (t) => {
+test('archive requires explicit confirmation and then stops the Key with 410', async (t) => {
   const h = await harness(t);
   const { workspace, key } = await h.create();
-  assert.equal((await h.call('/api/workspaces/' + workspace.id, ADMIN, { method: 'DELETE' })).status, 200);
+  const path = '/api/workspaces/' + workspace.id;
+  assert.equal((await h.call(path, ADMIN, { method: 'DELETE' })).status, 400);
+  assert.equal((await h.call(path + '?confirm=wrong', ADMIN, { method: 'DELETE' })).status, 400);
+  assert.equal((await h.call('/api/connect', key, { method: 'POST' })).status, 200);
+  assert.equal((await h.call('/api/workspaces', ADMIN)).json.workspaces.length, 1);
+  assert.equal((await h.call(path + '?confirm=archive_workspace', ADMIN, { method: 'DELETE' })).status, 200);
   const res = await h.call('/api/connect', key, { method: 'POST' });
   assert.equal(res.status, 410);
   assert.equal(res.json.error.code, 'workspace_archived');
@@ -89,7 +95,7 @@ test('refinement: exact UTF-8 including worst JSON expansion, BOM, CRLF and NUL;
  assert.equal((await h.call(path,key,{method:'PUT',headers:{'if-match':'1'},body:{content:content+'x'}})).status,413);
  assert.equal((await h.call(path,key,{method:'PUT',headers:{'if-match':'1'},body:{content:'\ud800'}})).status,422);
  assert.equal((await h.call(path,null,{method:'PUT',headers:{'if-match':'1'},body:{content}})).status,401);
- assert.equal((await h.call('/api/workspaces',ADMIN,{method:'POST',body:{name:'x',padding:content}})).status,413);
+ assert.equal((await h.call('/api/workspaces',ADMIN,{method:'POST',body:{name:'x',orgNodeId:'node_seed',padding:content}})).status,413);
 });
 
 test('refinement: import permissions, exact source files, rejection without new workspace',async t=>{
