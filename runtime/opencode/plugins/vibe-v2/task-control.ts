@@ -20,7 +20,7 @@ export interface ControlHost {
 }
 export interface Caller { sessionID: string; agent?: string }
 export interface ReviewCall { messageID: string; id: string }
-interface Receipt { owner: string; policy: Task["policy"]; digest: string; closed: boolean; review?: { digest: string; call?: ReviewCall; childSessionID?: string } }
+interface Receipt { owner: string; policy: Task["policy"]; digest: string; closed: boolean; review?: { digest: string; call?: ReviewCall; childSessionID?: string; observed?: boolean; failure?: string } }
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const MAIN_TRANSITIONS = ["begin_implementation", "begin_verification", "verification_passed", "verification_failed", "invalidate_verification", "record_decision", "block", "cancel"] as const;
@@ -94,11 +94,28 @@ function parseFindings(x: unknown): ReviewFinding[] {
 }
 
 function verdictEvent(text: string): TaskEvent | null {
-  // Accept an exact JSON object or one JSON code fence, never a substring or
-  // parent-authored notification text.
+  // The child is independently authorized and its final message is already
+  // constrained by terminalReviewerText. Be tolerant of a short prose lead-in
+  // or trailing note: LLMs occasionally wrap the otherwise valid JSON despite
+  // the Agent contract. Never accept an arbitrary parent-authored substring.
   const trimmed = text.trim();
-  const fenced = trimmed.match(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i);
-  const record = object(JSON.parse(fenced ? fenced[1] : trimmed));
+  let candidate = trimmed;
+  const exactFence = trimmed.match(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i);
+  // An exact JSON object wins over fence detection: finding text may itself quote a
+  // fenced snippet, and that must not turn a well-formed verdict into a parse failure.
+  const exactObject = trimmed.startsWith("{") && trimmed.endsWith("}");
+  if (exactFence) candidate = exactFence[1].trim();
+  else if (exactObject) candidate = trimmed;
+  else if (trimmed.includes("```")) {
+    const wrapped = trimmed.match(/^([^{}]{0,1024})```(?:json)?\s*\n([\s\S]*?)\n```([^{}]{0,1024})$/i);
+    if (!wrapped || /```/u.test(wrapped[1]) || /```/u.test(wrapped[3])) throw new Error("Reviewer verdict wrapper is not bounded prose plus one JSON fence");
+    candidate = wrapped[2].trim();
+  } else {
+    throw new Error("Reviewer final verdict must be exact JSON or one bounded JSON fence");
+  }
+  let record: Record<string, unknown>;
+  try { record = object(JSON.parse(candidate)); }
+  catch { throw new Error("Reviewer final verdict was not parseable JSON"); }
   const findings = parseFindings(record.findings);
   if (typeof record.requiresUserDecision !== "boolean") return null;
   if (record.verdict === "go" && findings.length === 0 && !record.requiresUserDecision) return { type: "review_go" };
@@ -113,7 +130,17 @@ function verdictEvent(text: string): TaskEvent | null {
 function terminalReviewerText(messages: readonly unknown[]): string | null {
   const records = messages.map(object);
   if (records.filter(m => m.type === "user").length !== 1 || records.filter(m => m.type === "idle").length !== 1) return null;
-  if (records.some(m => ["compaction", "synthetic", "agent-switched"].includes(String(m.type)))) return null;
+  if (records.some(m => ["compaction", "agent-switched"].includes(String(m.type)))) return null;
+  // OpenCode 2.4.x injects host-authored instruction attachments as `synthetic`
+  // records (for example AGENTS.md context). They carry no agent, no idle marker
+  // and no verdict text, so they cannot impersonate the reviewer's final turn.
+  // Any other synthetic record still invalidates the transcript.
+  const instructionAttachments = records.filter(m => m.type === "synthetic").every(m => {
+    const instruction = object(object(m.metadata).instruction);
+    const paths = instruction.paths;
+    return Array.isArray(paths) && paths.length > 0 && paths.every(p => typeof p === "string" && p.trim());
+  });
+  if (!instructionAttachments) return null;
   const idle = records.at(-1), assistant = records.at(-2);
   if (idle?.type !== "idle" || idle.outcome !== "succeeded" || idle.error !== undefined) return null;
   if (assistant?.type !== "assistant" || assistant.agent !== "vibe-reviewer" || assistant.finish !== "stop" || assistant.error !== undefined) return null;
@@ -181,6 +208,10 @@ export function createTaskController(host: ControlHost) {
     const { task, digest } = await load(loc, taskID);
     if (receipt.digest !== digest || receipt.policy !== task.policy) throw new Error("Task was changed outside Runtime; restore the last registered record or start a new Task");
     return { task, receipt };
+  }
+  async function markReviewFailure(loc: Location, receipt: Receipt, reason: string): Promise<void> {
+    if (!receipt.review) return;
+    await storage.set(loc.key, { ...receipt, review: { ...receipt.review, failure: reason } });
   }
   async function current(task: Task, sessionID: string) {
     const evidence = task.verification.evidence;
@@ -350,23 +381,33 @@ export function createTaskController(host: ControlHost) {
     return serial(loc.root, async () => {
       const { task, receipt } = await registered(loc, p.taskID);
       const expected = receipt.review?.call;
-      if (receipt.owner !== parent || receipt.closed || !expected || expected.id !== call.id || expected.messageID !== call.messageID || receipt.review?.digest !== receipt.digest || task.phase !== "review" || task.status !== "active" || !await current(task, parent)) return false;
-      const request = object(input), result = object(output);
-      if (request.agent !== "vibe-reviewer" || request.sessionID !== undefined || typeof result.sessionID !== "string" || !result.sessionID) return false;
+      const reject = async (reason: string) => { await markReviewFailure(loc, receipt, reason); return false; };
+      if (receipt.owner !== parent || receipt.closed || !expected || expected.id !== call.id || expected.messageID !== call.messageID || receipt.review?.digest !== receipt.digest || task.phase !== "review" || task.status !== "active") return reject("Reviewer completion did not match the authorized strict Task/call.");
+      // The host delivered a completion event for this permit. Record that before
+      // any later rejection so reconcile cannot reattribute the cause to an unbound launch.
+      receipt.review!.observed = true;
+      await storage.set(loc.key, { ...receipt, review: { ...receipt.review } });
+      if (!await current(task, parent)) return reject("Reviewer completion arrived after verification evidence became stale.");
+      let request: Record<string, unknown>, result: Record<string, unknown>;
+      try { request = object(input); result = object(output); } catch { return reject("Reviewer completion payload was not an object."); }
+      if (request.agent !== "vibe-reviewer" || request.sessionID !== undefined || typeof result.sessionID !== "string" || !result.sessionID) return reject("Reviewer completion payload had no valid child Session identity.");
       // A duplicate launch cannot replace the bound child or inject a completed result.
-      if (receipt.review?.childSessionID) return false;
+      if (receipt.review?.childSessionID) return reject("A second Reviewer child attempted to replace the already-bound child.");
       const child = await host.childSession(result.sessionID);
-      if (child.parentID !== parent || child.agent !== "vibe-reviewer" || await host.workspace(result.sessionID) !== await host.workspace(parent)) return false;
+      if (child.parentID !== parent || child.agent !== "vibe-reviewer" || await host.workspace(result.sessionID) !== await host.workspace(parent)) return reject("Reviewer child identity or workspace did not match the parent.");
       if (result.status === "running") {
-        if (!await current(task, parent)) return false;
+        if (!await current(task, parent)) return reject("Reviewer launch arrived after verification evidence became stale.");
         await storage.set(loc.key, { ...receipt, review: { ...receipt.review!, childSessionID: result.sessionID } });
         return false;
       }
       // Preserve the older synchronous native contract; a background launch must
       // use the separate host-owned child transcript path below.
-      if (request.background === true || result.status !== "completed" || typeof result.output !== "string") return false;
-      const event = verdictEvent(result.output);
-      if (!event || !await current(task, parent)) return false;
+      if (request.background === true || result.status !== "completed" || typeof result.output !== "string") return reject("Reviewer native completion was neither a valid synchronous result nor a bindable background launch.");
+      if (child.outcome !== "succeeded") return reject("Reviewer child ended without a successful terminal outcome; reset_review and retry.");
+      let event: TaskEvent | null;
+      try { event = verdictEvent(result.output); } catch { return reject("Reviewer final verdict was malformed or not machine-readable JSON."); }
+      if (!event) return reject("Reviewer final verdict did not satisfy the structured verdict contract.");
+      if (!await current(task, parent)) return reject("Reviewer verdict arrived after verification evidence became stale.");
       const next = transitionTask(task, event);
       await save(loc, next, { owner: parent, policy: task.policy, digest: "", closed: false });
       return true;
@@ -382,18 +423,58 @@ export function createTaskController(host: ControlHost) {
     return serial(loc.root, async () => {
       const { task, receipt } = await registered(loc, p.taskID);
       const review = receipt.review;
-      if (receipt.owner !== parent || receipt.closed || !review?.call || !review.childSessionID || review.digest !== receipt.digest || task.phase !== "review" || task.status !== "active" || !await current(task, parent)) return false;
+      if (receipt.owner !== parent || receipt.closed || !review?.call || review.digest !== receipt.digest || task.phase !== "review" || task.status !== "active") {
+        return false;
+      }
+      if (!review.childSessionID) {
+        // Any completion event recorded for this permit owns the diagnosis,
+        // including a call-identity mismatch or an observed-but-rejected launch.
+        // Only a permit with no completion at all is an unbound launch.
+        if (!review.observed && !review.failure) await markReviewFailure(loc, receipt, "Reviewer child was not bound by the host execute.after event; reset_review and authorize a fresh review.");
+        return false;
+      }
+      if (!await current(task, parent)) {
+        await markReviewFailure(loc, receipt, "Reviewer child completed after verification evidence became stale; re-verify before retrying.");
+        return false;
+      }
       const child = await host.childSession(review.childSessionID);
-      if (child.parentID !== parent || child.agent !== "vibe-reviewer" || child.outcome !== "succeeded" || await host.workspace(review.childSessionID) !== await host.workspace(parent)) return false;
+      if (child.parentID !== parent || child.agent !== "vibe-reviewer" || await host.workspace(review.childSessionID) !== await host.workspace(parent)) {
+        await markReviewFailure(loc, receipt, "Reviewer child identity, outcome or workspace did not match the bound parent.");
+        return false;
+      }
+      // A native background child has no terminal outcome until the host posts
+      // its completion. Keep the review pending without a failure diagnostic.
+      if (child.outcome === undefined || child.outcome === "running") return false;
+      if (child.outcome !== "succeeded") {
+        await markReviewFailure(loc, receipt, "Reviewer child ended without a successful terminal outcome; reset_review and retry.");
+        return false;
+      }
       const text = terminalReviewerText(await host.childContext(review.childSessionID));
-      if (text === null) return false;
-      const event = verdictEvent(text);
+      if (text === null) {
+        await markReviewFailure(loc, receipt, "Reviewer child transcript was not a fresh successful terminal turn; reset_review and retry.");
+        return false;
+      }
+      let event: TaskEvent | null;
+      try { event = verdictEvent(text); } catch {
+        await markReviewFailure(loc, receipt, "Reviewer final verdict was not parseable structured JSON; reset_review and retry.");
+        return false;
+      }
       const settledChild = await host.childSession(review.childSessionID);
-      if (!event || settledChild.parentID !== parent || settledChild.agent !== "vibe-reviewer" || settledChild.outcome !== "succeeded" || await host.workspace(review.childSessionID) !== await host.workspace(parent) || !await current(task, parent)) return false;
+      if (!event || settledChild.parentID !== parent || settledChild.agent !== "vibe-reviewer" || settledChild.outcome !== "succeeded" || await host.workspace(review.childSessionID) !== await host.workspace(parent) || !await current(task, parent)) {
+        await markReviewFailure(loc, receipt, "Reviewer result became stale or failed identity/evidence rechecks; reset_review and retry.");
+        return false;
+      }
       const next = transitionTask(task, event);
       await save(loc, next, { owner: parent, policy: task.policy, digest: "", closed: false });
       return true;
     });
+  }
+  async function reviewFailure(parent: string): Promise<string | undefined> {
+    const p = await storage.get(activeTaskStorageKey(parent));
+    if (!isTaskPointer(p) || !p.active || p.policy !== "strict") return undefined;
+    const loc = await location(parent, p.taskID, false);
+    const { receipt } = await registered(loc, p.taskID);
+    return receipt.review?.failure;
   }
   /** Read-only access to the existing review context. No new permit or receipt.
    * Before background binding, a host-created fresh child may already be running.
@@ -415,5 +496,5 @@ export function createTaskController(host: ControlHost) {
     const dependencies = evidence?.scope?.dependencies ?? [];
     return workspace && memoryRoot && workspace === await host.workspace(caller.sessionID) && evidence?.root === workspace ? { root: workspace, memoryRoot, artifacts: evidence.paths, dependencies, scope: evidence.scope, authorization: hash(JSON.stringify([receipt.owner, receipt.digest, review.call, evidence.scope, memoryRoot])) } : null;
   }
-  return { control, admit, complete, reconcile, reviewWorkspace };
+  return { control, admit, complete, reconcile, reviewFailure, reviewWorkspace };
 }

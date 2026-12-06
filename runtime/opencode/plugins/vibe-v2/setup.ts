@@ -138,7 +138,7 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
            kind: { type: "string", enum: ["artifacts", "files", "text", "read", "diff"] },
            query: { type: "string", minLength: 1, maxLength: 200 },
            scope: { type: "string", maxLength: 512, description: "Project-relative directory or file; default ." },
-           path: { type: "string", maxLength: 1024 },
+           path: { type: "string", maxLength: 1024, description: "Authorized artifact path; for diff, an authorized repository target requests its complete fixed-HEAD diff." },
            offset: { type: "integer", minimum: 0 },
            limit: { type: "integer", minimum: 1, maximum: 131072 },
         }, required: ["kind"], additionalProperties: false },
@@ -277,11 +277,13 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
       // Unavailable or ambiguous identity gets shared facts only. Reconcile an
       // already authorized review on the next confirmed Build continuation.
       let reconcileError = false;
+      let reviewFailure: string | undefined;
       if (await implementationAllowed(event.sessionID)) {
         try { await controller.reconcile(event.sessionID); }
         catch {
           reconcileError = true;
         }
+        try { reviewFailure = await controller.reviewFailure(event.sessionID); } catch { reconcileError = true; }
       }
       const team = teamSetup ? await teamSetup.prepareContext(event.sessionID).catch(() => ({text:'Workbench sync state unavailable; cloud latest not confirmed.',root:'',freshness:'local; cloud latest not confirmed'})) : null;
       // Read memory after sync; then recheck identity before rendering any role policy.
@@ -305,7 +307,7 @@ export async function setup(ctx: HostContext): Promise<(() => void) | undefined>
           memoryRoot: memoryRoot ?? undefined,
           activeTask: implementation && isTaskPointer(pointer) ? pointer : undefined,
           implementation,
-        }), implementation && reconcileError ? "Strict reviewer result could not be accepted. Inspect the Task and host result before retrying; never submit a verdict yourself." : "", team?.text, memoryText, "[/Vibe context assembly]"].filter(Boolean).join("\n\n"),
+        }), implementation && (reconcileError || reviewFailure) ? `Strict reviewer result could not be accepted: ${reviewFailure ?? "inspect the Task and host result before retrying; never submit a verdict yourself."}` : "", team?.text, memoryText, "[/Vibe context assembly]"].filter(Boolean).join("\n\n"),
       });
     });
     if (stopTeam) return () => { stopTeam?.(); };

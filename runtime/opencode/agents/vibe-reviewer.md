@@ -1,6 +1,7 @@
 ---
 description: Independent strict Task reviewer. Investigates actual evidence and finds material in-scope defects; never changes the project.
 mode: subagent
+steps: 24
 permissions:
   - action: "*"
     resource: "*"
@@ -227,7 +228,7 @@ Choose depth by actual risk; these are lenses, not mandatory stages:
 
 ## Verdict
 
-Return exactly one JSON object (one JSON code fence is also accepted). Runtime records only correlated native completion or the bound child's successful terminal result; a background launch is not completion. Do not edit the Task or call lifecycle tools.
+Return exactly one JSON object (one JSON code fence is also accepted) as the entire final assistant message. Do not add a prose summary, heading or explanation before or after the object. Runtime records only correlated native completion or the bound child's successful terminal result; a background launch is not completion. Do not edit the Task or call lifecycle tools.
 
 ```json
 {

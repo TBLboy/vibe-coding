@@ -127,23 +127,31 @@ export async function readReviewFile(root: string, path: string, offset = 0, lim
 
 export async function diffReviewWorkspace(root: string, paths: readonly string[], path: string | undefined, offset = 0, limit = 128 * 1024, authorize: (paths: string[]) => Promise<void> = async () => {}, targets: readonly string[] = []) {
   if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 128 * 1024) throw new Error("Expected bounded diff pagination");
-  const selected = path ? [path] : [...paths];
+  const target = path && targets.includes(path) ? path : path === undefined && targets.length === 1 ? targets[0] : undefined;
+  if (target !== undefined && (isAbsolute(target) || !target.split("/").every(safeSegment))) throw new Error("Diff target is not a safe authorized repository");
+  const fullTarget = target !== undefined;
+  const selected = fullTarget ? paths.filter(item => item === target || item.startsWith(`${target}/`)) : path ? [path] : [...paths];
   if (!selected.length || selected.some(item => !paths.includes(item) || isAbsolute(item) || isProtectedReviewResource(item) || !item.split("/").every(safeSegment))) throw new Error("Diff path is not an authorized artifact");
   await authorize(selected);
   // A request must resolve to exactly one repository: its owning declared target, or the workspace root.
-  const owners = new Set(selected.map(item => targets.filter(target => item === target || item.startsWith(`${target}/`)).sort((a, b) => b.length - a.length)[0] ?? "."));
+  const owners = fullTarget ? new Set([target]) : new Set(selected.map(item => targets.filter(target => item === target || item.startsWith(`${target}/`)).sort((a, b) => b.length - a.length)[0] ?? "."));
   if (owners.size !== 1) throw new Error("Diff selection must belong to one authorized repository target");
   const owner = [...owners][0];
   const repoRoot = owner === "." ? root : resolve(root, owner);
   const canonical = await realpath(repoRoot).catch(() => null);
   if (!canonical || canonical !== repoRoot) throw new Error("Unsafe diff root");
-  const relativePaths = selected.map(item => owner === "." ? item : item.slice(owner.length + 1));
+  const relativePaths = fullTarget ? [] : selected.map(item => owner === "." ? item : item.slice(owner.length + 1));
   const git = (args: string[]) => execFileSync("git", ["-C", canonical, ...args], { encoding: "utf8", timeout: 10000, maxBuffer: 32 * 1024 * 1024, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
   let toplevel: string;
   try { toplevel = git(["rev-parse", "--show-toplevel"]).trim(); } catch {
     return { kind: "diff", available: false, root: owner, text: "", offset, limit, truncated: false, note: "Diff unavailable: the selected repository is not a Git checkout; provide explicit before/after material as a declared dependency." };
   }
   if (await realpath(toplevel) !== canonical) throw new Error("Unsafe diff root");
+  if (fullTarget) {
+    const changed = [git(["diff", "--name-only", "--no-renames", "-z", "HEAD", "--"]), git(["ls-files", "--others", "--exclude-standard", "-z", "--"])].join("");
+    const missing = changed.split("\0").filter(Boolean).map(item => `${owner}/${item}`).filter(item => !selected.includes(item));
+    if (missing.length) throw new Error(`Authorized target inventory is incomplete: ${missing.join(", ")}`);
+  }
   let text = "";
   try {
     text += git(["diff", "--no-ext-diff", "--no-textconv", "--unified=3", "--no-renames", "HEAD", "--", ...relativePaths]);

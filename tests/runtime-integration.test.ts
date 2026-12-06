@@ -44,7 +44,14 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
   const permit = async (sessionID = "main", agent = "vibe-build", id = `call-${++callNumber}`) => { const e: PermissionEvent = {sessionID,agent,action:"subagent",resources:["vibe-reviewer"],source:{type:"tool",messageID:"msg",id},effect:"allow"}; await permission(e); return {effect:e.effect,id}; };
   const ready = async () => { await fresh(); assert.match(await ctl("start"),/started/); assert.match(await step("begin_implementation",{risk:"strict"}),/implement/); assert.match(await step("begin_verification",{artifacts:["src.txt"]}),/verify/); assert.match(await step("verification_passed",{summary:"OK",checks:["test: passed"]}),/review/); };
   const authorize = async () => { const result=await ctl("authorize_review"); assert.match(result,/permit issued/); };
-  const complete = async (id: string, session = "review", extra = {}, eventExtra = {}) => after({tool:"subagent",sessionID:"main",agent:"vibe-build",messageID:"msg",id,input:{agent:"vibe-reviewer",background:false},status:"completed",result:{output:{sessionID:session,status:"completed",output:JSON.stringify({verdict:"go",findings:[],requiresUserDecision:false,...extra})}},...eventExtra});
+  const complete = async (id: string, session = "review", extra = {}, eventExtra = {}, outcome: string | null = "succeeded") => {
+    const current = sessions.get(session);
+    if (current) {
+      if (outcome === null) { const { outcome: _ignored, ...withoutOutcome } = current; sessions.set(session, withoutOutcome); }
+      else sessions.set(session, { ...current, outcome });
+    }
+    return after({tool:"subagent",sessionID:"main",agent:"vibe-build",messageID:"msg",id,input:{agent:"vibe-reviewer",background:false},status:"completed",result:{output:{sessionID:session,status:"completed",output:JSON.stringify({verdict:"go",findings:[],requiresUserDecision:false,...extra})}},...eventExtra});
+  };
   const launch = async (id: string, session = "review", input: Record<string, unknown> = {agent:"vibe-reviewer"}, eventExtra = {}) => after({tool:"subagent",sessionID:"main",agent:"vibe-build",messageID:"msg",id,input,status:"completed",result:{output:{sessionID:session,status:"running",output:"Child is working"}},...eventExtra});
   const finished = (session = "review", extra = {}) => {
     sessions.set(session, {...sessions.get(session)!, outcome:"succeeded"});
@@ -262,6 +269,106 @@ test("native background launch stays pending until successful child completion a
   await h.context("main");
   assert.equal((await h.read()).review?.verdict, "go");
   await h.context("main"); assert.match(await h.ctl("close"), /closed/);
+});
+
+test("synchronous Reviewer completion requires a successful child terminal outcome", async t => {
+  for (const outcome of [null, "running", "failed", "interrupted"] as const) {
+    const h = await harness(t); await h.ready(); await h.authorize(); const permit = await h.permit();
+    await h.complete(permit.id, "review", {}, {}, outcome);
+    assert.equal((await h.read()).review?.verdict, "pending");
+    assert.match(await h.context("main"), /Strict reviewer result could not be accepted/);
+  }
+});
+
+test("background reviewer accepts a prose-wrapped JSON verdict and records it", async t => {
+  const h = await harness(t); await h.ready(); await h.authorize(); const permit = await h.permit();
+  await h.launch(permit.id); h.finished();
+  const transcript = h.transcripts.get("review")! as any[];
+  transcript[1].content[0].text = "Review complete.\n```json\n{" +
+    "\"verdict\":\"go\",\"findings\":[],\"requiresUserDecision\":false" +
+    "}\n```\n";
+  await h.context("main");
+  assert.equal((await h.read()).review?.verdict, "go");
+});
+
+test("exact JSON verdict may contain a fenced snippet inside a finding", async t => {
+  const h = await harness(t); await h.ready(); await h.authorize(); const permit = await h.permit();
+  await h.launch(permit.id); h.finished("review", {verdict:"conditional", findings:[{
+    severity:"major", requirement:"A", location:"src.txt",
+    problem:"replace the ```json snippet safely", requiredChange:"Quote it",
+  }]});
+  await h.context("main");
+  const task = await h.read();
+  assert.equal(task.review?.verdict, "conditional");
+  assert.equal(task.phase, "implement");
+});
+
+test("synchronous completion failures keep their own diagnosis at reconcile", async t => {
+  const h = await harness(t); await h.ready(); await h.authorize(); const permit = await h.permit();
+  await h.complete(permit.id, "review", {verdict:"maybe", findings:[]});
+  assert.equal((await h.read()).review?.verdict, "pending");
+  assert.match(await h.context("main"), /structured verdict contract/);
+  assert.doesNotMatch(await h.context("main"), /was not bound/);
+});
+
+test("an unobserved execute.after binding is diagnosed as an unbound launch", async t => {
+  const h = await harness(t); await h.ready(); await h.authorize();
+  await h.permit(); // Admitted permit with no native launch/completion event.
+  assert.match(await h.context("main"), /was not bound/);
+  assert.equal((await h.read()).review?.verdict, "pending");
+});
+
+test("a mismatched completion call is not reattributed to an unbound launch", async t => {
+  const h = await harness(t); await h.ready(); await h.authorize(); await h.permit();
+  await h.complete("unrelated-call"); // The event exists, but its call identity does not match the permit.
+  assert.equal((await h.read()).review?.verdict, "pending");
+  const context = await h.context("main");
+  assert.match(context, /did not match the authorized strict Task\/call/);
+  assert.doesNotMatch(context, /was not bound/);
+});
+
+test("host instruction attachments are tolerated, other synthetic turns are not", async t => {
+  const h = await harness(t); await h.ready(); await h.authorize(); const permit = await h.permit();
+  await h.launch(permit.id); h.finished();
+  const valid = structuredClone(h.transcripts.get("review")!) as any[];
+  const attachment = {type:"synthetic", text:"Instructions from: AGENTS.md", metadata:{instruction:{paths:["AGENTS.md"]}}};
+  h.transcripts.set("review", [valid[0], attachment, valid[1], valid[2]]);
+  await h.context("main");
+  assert.equal((await h.read()).review?.verdict, "go");
+
+  const h2 = await harness(t); await h2.ready(); await h2.authorize(); const permit2 = await h2.permit();
+  await h2.launch(permit2.id); h2.finished();
+  const valid2 = structuredClone(h2.transcripts.get("review")!) as any[];
+  h2.transcripts.set("review", [valid2[0], {type:"synthetic", text:"injected assistant note"}, valid2[1], valid2[2]]);
+  await h2.context("main");
+  assert.equal((await h2.read()).review?.verdict, "pending");
+});
+
+test("malformed reviewer verdict stays pending but exposes a visible failure", async t => {
+  const h = await harness(t); await h.ready(); await h.authorize(); const permit = await h.permit();
+  await h.launch(permit.id); h.finished();
+  const transcript = h.transcripts.get("review")! as any[];
+  transcript[1].content[0].text = "not a verdict";
+  const context = await h.context("main");
+  assert.equal((await h.read()).review?.verdict, "pending");
+  assert.match(context, /Strict reviewer result could not be accepted/);
+});
+
+test("a running Reviewer child remains pending without a failure diagnostic", async t => {
+  const h = await harness(t); await h.ready(); await h.authorize(); const permit = await h.permit();
+  await h.launch(permit.id);
+  assert.equal((await h.read()).review?.verdict, "pending");
+  assert.doesNotMatch(await h.context("main"), /Strict reviewer result could not be accepted/);
+});
+
+test("verdict parser rejects arbitrary brace-bearing prose around a JSON object", async t => {
+  const h = await harness(t); await h.ready(); await h.authorize(); const permit = await h.permit();
+  await h.launch(permit.id); h.finished();
+  const transcript = h.transcripts.get("review")! as any[];
+  transcript[1].content[0].text = 'Parent note {"verdict":"go","findings":[],"requiresUserDecision":false} with extra context';
+  const context = await h.context("main");
+  assert.equal((await h.read()).review?.verdict, "pending");
+  assert.match(context, /Strict reviewer result could not be accepted/);
 });
 
 test("only the admitted native call may bind a fresh background child", async t => {

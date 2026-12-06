@@ -61,6 +61,7 @@ test("reviewer grants only read and bounded search, not arbitrary investigation 
   const reviewer = readNormalized("runtime/opencode/agents/vibe-reviewer.md");
   const front = reviewer.split("---")[1];
   assert.match(front, /mode: subagent/);
+  assert.match(front, /steps: 24/);
   const rules = [...front.matchAll(/  - action: (.*)\n    resource: (.*)\n    effect: (.*)/g)].map(m => ({ action: m[1], resource: m[2], effect: m[3] }));
   assert.deepEqual(rules[0], {action:'"*"',resource:'"*"',effect:'deny'});
   assert.deepEqual(rules.filter(r => r.effect === "allow").map(r => r.action), ["read", "vibe_review_search"]);

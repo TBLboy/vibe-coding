@@ -233,17 +233,30 @@ Do not call the package release-ready until:
 
 Production adapter simulation tests now drive registered tools and permission/completion hooks, with ownership, policy freeze, stale evidence and reviewer replay regressions. Installer tests use temporary profiles. See `evaluations/README.md` for actual host and L3/L4 model evaluation gates.
 
-### Native background review repair (OpenCode 2.3.0 contract)
+### Native background review repair (OpenCode 2.3.0 contract, real 2.4.5 transcript shapes)
 
 `tests/runtime-integration.test.ts` additionally drives real adapter wiring for
 `running` launch → child terminal result → natural parent context reconciliation.
 It covers pending-before-completion, exact call/child binding, no parent-payload
 verdict forwarding, failed/incomplete/malformed/compacted/reused child rejection,
 identity rechecks, pause/ownership transfer, plugin reload recovery, stale evidence,
-reset/replay rejection, frozen strict policy and the two-repair cap. Existing
+reset/replay rejection, frozen strict policy and the two-repair cap. Verdict parsing
+accepts exact JSON, one fenced JSON and bounded prose, rejects arbitrary brace-bearing
+prose, and still parses an exact JSON finding whose text quotes a fenced snippet.
+Host `synthetic` instruction attachments (OpenCode 2.4.5 injects `AGENTS.md` context)
+are tolerated; other synthetic, compacted or agent-switched turns are rejected.
+Every rejection path carries its own visible diagnostic: a call-identity mismatch is
+not rewritten as an unbound launch, and only a permit with no completion event is
+reported as unbound. `tests/package-shape.test.ts` pins the Reviewer Agent
+`steps: 24` budget, and `tests/reviewer-search.test.ts` rejects an authorized
+complete target diff whose changed-path inventory is incomplete. Existing
 synchronous native completion and fast/balanced denial tests remain in place.
-These are host simulations; live installed-plugin smoke on the target build
-remains a separate gate, not implied by a green local suite.
+These are host simulations; live installed-plugin smoke on the target build remains
+a separate gate, not implied by a green local suite. A 2.4.5 live retest on
+2026-12-06 confirmed the real transcript (with synthetic attachments) is accepted
+and reaches verdict-schema parsing; a final live ingest still needs one review round
+that returns findings in the canonical `severity/requirement/location/problem/requiredChange`
+shape.
 
 Task control rejections are also asserted for actionability: a start with no record
 names the path, the frozen policy and a valid prepare template; a UTF-8 BOM is

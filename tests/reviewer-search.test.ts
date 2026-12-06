@@ -105,10 +105,22 @@ test("reviewer diff resolves the declared target repository", async t => {
   git("add", "."); git("commit", "--quiet", "-m", "init");
   await writeFile(resolve(repo, "src/a.ts"), "new\n");
   await writeFile(resolve(repo, "src/b.ts"), "added\n");
-  const result = await diffReviewWorkspace(root, ["pkg/src/a.ts", "pkg/src/b.ts"], undefined, 0, 128 * 1024, undefined, ["pkg"]);
+  const result = await diffReviewWorkspace(root, ["pkg/src/a.ts", "pkg/src/b.ts"], "pkg", 0, 128 * 1024, undefined, ["pkg"]);
   assert.equal(result.available, true);
   assert.equal(result.root, "pkg");
   assert.match(result.text, /^-old$/m);
   assert.match(result.text, /^\+new$/m);
   assert.match(result.text, /^\+added$/m);
+});
+
+test("complete target diff rejects an incomplete changed-path inventory", async t => {
+  const { root } = await fixture(t);
+  const repo = resolve(root, "pkg");
+  await mkdir(resolve(repo, "src"), { recursive: true });
+  await writeFile(resolve(repo, "src/a.ts"), "old\n");
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "--quiet"); git("config", "user.email", "review@test.invalid"); git("config", "user.name", "Review Test");
+  git("add", "."); git("commit", "--quiet", "-m", "init");
+  await writeFile(resolve(repo, "src/a.ts"), "new\n"); await writeFile(resolve(repo, "src/b.ts"), "added\n");
+  await assert.rejects(diffReviewWorkspace(root, ["pkg/src/a.ts"], "pkg", 0, 128 * 1024, undefined, ["pkg"]), /inventory is incomplete/);
 });
