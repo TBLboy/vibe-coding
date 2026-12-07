@@ -13,7 +13,7 @@ test("engineering-dev is the default and only registered type", () => {
 test("engineering-dev template creates exactly the R1 file set", () => {
   const pack = getTemplate("engineering-dev");
   assert.ok(pack);
-  assert.equal(pack.version, 5);
+  assert.equal(pack.version, 6);
   assert.deepEqual(pack.files.map((f) => f.path).sort(), [
     ".vibe/docs/.gitkeep",
     ".vibe/framework/defects.md",
@@ -35,7 +35,7 @@ test("AGENTS.md carries one managed rules block and an empty project section", (
   assert.equal(agents.split("<!-- VIBE-PROJECT-GENERAL:BEGIN -->").length, 2);
   assert.equal(agents.split("<!-- VIBE-PROJECT-GENERAL:END -->").length, 2);
   assert.ok(agents.includes("八荣八耻"));
-  assert.ok(agents.includes("点拨"));
+  assert.ok(agents.includes("框架缺陷自动记录"));
   assert.ok(agents.indexOf("## 项目级规则") > agents.indexOf("VIBE-PROJECT-GENERAL:END"));
   assert.ok(!agents.includes("workspace_"), "no sync instructions in AGENTS.md");
 });
