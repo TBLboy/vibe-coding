@@ -241,10 +241,15 @@ test("specialist permissions deny dangerous actions and restrict delegation", ()
   assert.doesNotMatch(frontmatter, /^model:/m);
   const rules = [...frontmatter.matchAll(/  - action: "?([^"\n]+)"?\n    resource: "?([^"\n]+)"?\n    effect: (allow|deny|ask)/g)].map(m => ({action:m[1], resource:m[2], effect:m[3]}));
   assert.deepEqual(rules[0], {action:"*", resource:"*", effect:"deny"});
-  for (const action of ["shell", "grep", "subagent", "external_directory"]) {
+  for (const action of ["grep", "subagent", "external_directory"]) {
     assert.ok(rules.some(r => r.action === action && r.resource === "*" && r.effect === "deny"), action);
     assert.ok(!rules.some(r => r.action === action && r.effect === "allow"), action);
   }
+  assert.ok(rules.some(r => r.action === "shell" && r.resource === "*" && r.effect === "deny"));
+  assert.deepEqual(rules.filter(r => r.action === "shell").map(r => [r.resource, r.effect]), [["*", "deny"], ["ssh *", "allow"]]);
+  assert.match(specialist, /Remote read-only inspection/);
+  assert.match(specialist, /Do not run remote writes/);
+  assert.match(specialist, /cannot inspect the command executed after SSH/);
   assert.deepEqual(rules.filter(r => r.action === "skill" && r.effect === "allow").map(r => r.resource).sort(), ["a-engineering-spec", "a-architecture-decision", "a-codebase-onboarding", "b-project-structure-survey", "a-deep-research", "b-web-research-tooling"].sort());
   assert.deepEqual(rules.filter(r => r.action === "edit").map(r => [r.resource, r.effect]), [["*", "deny"], [".vibe/docs/specs/*", "allow"]]);
   for (const path of [".vibe/tasks/*", ".vibe/sessions/*", ".vibe/.sync/*", "**/.env"]) assert.ok(rules.some(r => r.action === "read" && r.resource === path && r.effect === "deny"), path);

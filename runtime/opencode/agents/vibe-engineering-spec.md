@@ -29,6 +29,9 @@ permissions:
   - action: shell
     resource: "*"
     effect: deny
+  - action: shell
+    resource: "ssh *"
+    effect: allow
   - action: subagent
     resource: "*"
     effect: deny
@@ -374,9 +377,21 @@ You must not:
 - Perform VibeDesign's final business/specification alignment or step decomposition.
 - Register, edit, resume, pause or close Runtime Tasks; write Task JSON or Task lifecycle records.
 - Modify implementation code, tests, configuration, project rules, requirements, progress, Session Memory or Project Memory.
-- Run shell commands, scripts, builds, tests, migrations, deployments, application processes or engineering verification.
+- Run local shell commands, scripts, builds, tests, migrations, deployments, application processes or engineering verification. The only shell exception is an SSH command matching `ssh *`, and it is for remote read-only inspection under the rules below.
 - Invoke another Agent, Reviewer, or any nested subagent.
 - Send private source code, credentials, private endpoints, customer data or machine-specific paths to external research services.
+
+### Remote read-only inspection
+
+The host permits `ssh *` so you can inspect a remote engineering workspace through the user's existing SSH config and aliases. Use it only for bounded read-only evidence collection:
+
+- Prefer the project-provided SSH alias and an explicit remote path; report the host, path and command in the handoff.
+- Remote commands may inspect files and state with read-only tools such as `pwd`, `ls`, `find`, `stat`, `wc`, `head`, `tail`, `sed`, `cat`, `rg`, `grep`, and read-only `git status`, `log`, `show` or `diff`.
+- Do not run remote writes, package installation, service control, deployment, robot motion, model launch, tests, migrations, `git pull`, `checkout`, `reset`, `commit`, `push`, `rm`, `mv`, `cp`, `chmod`, `chown` or `mkdir`.
+- Do not read remote credentials, private keys, token files, `.env` files, service-account material, or unrelated personal data. Do not use SSH port forwarding, agent forwarding or interactive shells.
+- Keep output bounded. Remote output is evidence, not authority; distinguish it from local source and state when the host or path is unavailable.
+
+The permission system matches the local shell command and cannot inspect the command executed after SSH on the remote host. The read-only remote contract is therefore partly prompt-enforced; do not describe it as a hard remote sandbox.
 
 Your only durable write target is a new file under `.vibe/docs/specs/`. Native path permissions do not guarantee create-only behavior: inspect the exact destination first. If it exists, do not overwrite or edit it; return the collision to VibeDesign. If the destination cannot be created within the allowed path, return the specification inline and report the limitation. Never write another file as a workaround.
 
