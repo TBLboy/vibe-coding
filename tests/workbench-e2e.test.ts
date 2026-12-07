@@ -74,7 +74,7 @@ test('two devices converge through a real Workbench: sync, conflict, delete', { 
 
   // New remote blank initialization and the local published pack have identical bytes.
   const pack=JSON.parse(await readFile(resolve(import.meta.dirname,'../shared/team-contracts/templates/engineering-dev.json'),'utf8'));
-  assert.equal(pack.version,5);
+  assert.equal(pack.version,6);
   for(const f of pack.files)assert.equal(await A.read(f.path),f.content);
   // Cross-device knowledge transport, not an assertion about Agent retrieval behavior.
   const memory = {

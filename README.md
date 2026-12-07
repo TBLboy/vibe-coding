@@ -46,7 +46,7 @@ Agent roles are capabilities, not additional Runtime state concepts.
 - Task policy is frozen when the Task starts; changing Session mode affects new work only.
 - No Goal runtime, Run state machine, event-sourced operation ledger, SQLite projection, standalone Evidence model, default MCPs or third-party workflow plugins.
 - No logs for file reads, searches, shell commands, ordinary retries or intermediate actions.
-- Each Session has one `current-session.md` with Build/Design Working Memory sections, updated through the version-bound `vibe_session_memory` tool when useful cognition changes and retained after completion. Only the current role's bounded historical data is injected. Project-level `progress.md` remains for durable facts; neither is rewritten every action. Template v5 requires the matching plugin; existing projects/files are not silently migrated.
+- Each Session has one `current-session.md` with Build/Design Working Memory sections, updated through the version-bound `vibe_session_memory` tool when useful cognition changes and retained after completion. Only the current role's bounded historical data is injected. Project-level `progress.md` remains for durable facts; neither is rewritten every action. Template v6 requires the matching plugin; existing projects/files are not silently migrated.
 - Context is acquired selectively; native OpenCode compaction and existing Task/Memory recovery are used without a second context service or changes to model/provider configuration. See [context and integration contract](docs/08-OPENCODE-INTEGRATION.md).
 
 ## Current Task / step-planning boundary

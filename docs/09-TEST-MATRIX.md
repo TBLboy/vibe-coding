@@ -5,7 +5,7 @@
 - `session-memory.test.ts`: fixed structure, LF/CRLF/BOM/Unicode, reserved lines including fences, byte limits and identity-bound revisions, preserving the opposite region.
 - `session-memory-integration.test.ts`: actual setup tool, missing/empty/no-change, same-Session switching, stale/delete/create EEXIST races, shared-lock busy, authorization/identity changes, malformed/invalid UTF-8/oversized/conflicted original preservation, no permission dialog from automatic ask, escaped one-block injection and preservation of other plugins. Saved-only scheduling is checked after lock release.
 - `team-mirror.test.ts`: actual setup registers one context pipeline, sync completes before selected-memory read, successful tool save reaches loopback Workbench through debounce exactly once, native/future Agent synchronization preserved.
-- Template v5: seven files, no precreated Session, source/export hash and bytes, offline init and installed artifact; completion retention and conditional role capability in rules.
+- Template v6: seven files, no precreated Session, source/export hash and bytes, offline init and installed artifact; completion retention and conditional role capability in rules.
 - Real 2.4.5 SDK probe in disposable project: custom action allowed; explicit read deny and automatic ask blocked; zero pending approval. Real `gpt-6.1-sol#high` saved Build/Design sections in one Session, switched back to recover Build only, and recovered the marker after native compaction/reopening (active context verified). Full paired initiative evaluation is still distinct from this prompted smoke.
 
 ## A. Pure core tests
@@ -279,7 +279,7 @@ The existing L1/L2 suite remains unchanged in scope. The installer regression al
 ## Project Memory knowledge quality refinement
 
 - Package-shape regression checks guard the installed contract reference, claim-specific authority, selective retrieval, timely canonical maintenance, Session isolation, indexed lessons and user-approved AGENTS.md. They are structural checks, not evidence of model compliance.
-- Template v5 retains the exact seven files and empty Task/Session state; Workbench tests and local-init tests check content, version, server export equality, installed bytes and refusal to overwrite existing knowledge. Two-device transport checks include user-requested Session deletion, which remains independent from automatic retention. No sync algorithm or Task schema changes.
+- Template v6 retains the exact seven files and empty Task/Session state; Workbench tests and local-init tests check content, version, server export equality, installed bytes and refusal to overwrite existing knowledge. Two-device transport checks include user-requested Session deletion, which remains independent from automatic retention. No sync algorithm or Task schema changes.
 - Manual model acceptance: see `evaluations/README.md`, Project Memory section. No real model or cloud test is claimed by the above checks.
 
 
