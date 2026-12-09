@@ -1,4 +1,4 @@
-import { type Snapshot, type Workspace, type Knowledge, type Source, type SourceView, type CreateInput, type Preview, type KnowledgeInput, type Revision, type WorkbenchApi, type OrgNode } from './contracts';
+import { type Snapshot, type Workspace, type Knowledge, type Source, type SourceView, type CreateInput, type Preview, type KnowledgeInput, type Revision, type DocumentVersion, type WorkbenchApi, type OrgNode, type ChangeEvent } from './contracts';
 
 class RealApiError extends Error {
     constructor(public status: number, message: string) { super(message); }
@@ -96,16 +96,126 @@ export class RealApi implements WorkbenchApi {
         return this.request<T>(method, `/bff/proxy/ws/${SEGMENT(id)}${suffix}`, body, headers);
     }
 
-    private async changes(id: string): Promise<ChangeItem[]> {
+    private async changes(id: string, includeContent = true): Promise<ChangeItem[]> {
         const all: ChangeItem[] = [];
         let since = 0;
         for (;;) {
-            const batch = await this.keyed<ChangeBatch>(id, 'GET', `/changes?since=${since}&limit=500`);
+            const batch = await this.keyed<ChangeBatch>(id, 'GET', `/changes?since=${since}&limit=500&includeContent=${includeContent ? 1 : 0}`);
             all.push(...batch.changes);
             if (!batch.hasMore || batch.nextSeq === since) break;
             since = batch.nextSeq;
         }
         return all;
+    }
+
+    private toKnowledge(item: { id: string; nodeId: string; kind: 'skill' | 'rule' | 'doc'; title: string; slug: string | null; fileName: string | null; revision: number; files: ServerKnowledgeFile[] }): Knowledge {
+        return {
+            id: item.id,
+            nodeId: item.nodeId,
+            kind: item.kind,
+            title: item.title,
+            slug: item.fileName ?? item.slug ?? '',
+            revision: item.revision,
+            files: item.files.map((file) => ({ path: file.path, content: file.content })),
+        };
+    }
+
+    private toSources(sources: ServerSource[]): Source[] {
+        return sources.map((source) => ({
+            id: source.id,
+            knowledgeId: source.knowledgeId,
+            title: source.title ?? source.knowledgeId,
+            kind: source.kind,
+            path: source.workspacePath,
+            baselineRevision: source.baselineRevision,
+            baseline: [],
+            state: source.state,
+            orgRevision: source.org.revision,
+        }));
+    }
+
+    private fromFullWorkspace(info: WorkspaceInfo, changes: ChangeItem[], sources: ServerSource[]): Workspace {
+        const byPath = new Map<string, Map<number, Revision>>();
+        let seq = 0;
+        for (const change of changes) {
+            seq = Math.max(seq, change.seq);
+            const revisions = byPath.get(change.path) ?? new Map<number, Revision>();
+            revisions.set(change.version, {
+                version: change.version,
+                content: change.op === 'delete' ? null : change.content ?? null,
+                at: change.createdAt,
+                seq: change.seq,
+                hash: change.hash ?? null,
+            });
+            byPath.set(change.path, revisions);
+        }
+        const files = [...byPath.entries()].map(([path, revisions]) => ({
+            path,
+            revisions: [...revisions.values()].sort((a, b) => a.version - b.version || a.seq - b.seq),
+        })).filter((file) => file.revisions.length > 0);
+        return {
+            id: info.id,
+            name: info.name,
+            orgNodeId: info.orgNodeId,
+            type: 'engineering-dev',
+            files,
+            sources: this.toSources(sources),
+            seq,
+            complete: true,
+        };
+    }
+
+    /** Metadata-only first paint. Contents and history load per workspace on demand. */
+    async overview(): Promise<Snapshot> {
+        const payload = await this.request<{
+            workspaces: (WorkspaceInfo & { seq: number; files: { path: string; version: number; updatedAt: string; hash: string | null; seq: number }[]; sources: ServerSource[] })[];
+            nodes: OrgNode[];
+            knowledge: { id: string; nodeId: string; kind: 'skill' | 'rule' | 'doc'; title: string; slug: string | null; fileName: string | null; revision: number; files: ServerKnowledgeFile[] }[];
+        }>('GET', '/bff/proxy/admin/overview');
+        const snapshot: Snapshot = {
+            workspaces: payload.workspaces.map((workspace) => ({
+                id: workspace.id,
+                name: workspace.name,
+                orgNodeId: workspace.orgNodeId,
+                type: 'engineering-dev',
+                files: workspace.files.map((file) => ({
+                    path: file.path,
+                    revisions: [{ version: file.version, content: '', at: file.updatedAt, seq: file.seq, hash: file.hash }],
+                })),
+                sources: this.toSources(workspace.sources),
+                seq: workspace.seq,
+                complete: false,
+            })),
+            nodes: payload.nodes.map((node) => ({ id: node.id, name: node.name, parentId: node.parentId })),
+            knowledge: payload.knowledge.map((item) => this.toKnowledge(item)),
+        };
+        this.cached = snapshot;
+        return snapshot;
+    }
+
+    async document(id: string, path: string, version?: number): Promise<Revision> {
+        const suffix = `/documents/${documentPath(path)}${version === undefined ? '' : `?version=${version}`}`;
+        const doc = await this.keyed<{ version: number; content: string | null; hash: string | null; updatedAt: string }>(id, 'GET', suffix);
+        return { version: doc.version, content: doc.content, at: doc.updatedAt, seq: 0, hash: doc.hash };
+    }
+
+    async fileHistory(id: string, path: string): Promise<DocumentVersion[]> {
+        const result = await this.keyed<{ versions: DocumentVersion[] }>(
+            id, 'GET', `/documents/${documentPath(path)}?history=1`,
+        );
+        return result.versions;
+    }
+
+    async changeHistory(id: string): Promise<ChangeEvent[]> {
+        const changes = await this.changes(id, false);
+        return changes.map((change) => ({
+            seq: change.seq,
+            path: change.path,
+            op: change.op,
+            version: change.version,
+            at: change.createdAt,
+            ...(change.hash === undefined ? {} : { hash: change.hash }),
+        }));
     }
 
     async snapshot(): Promise<Snapshot> {
@@ -119,45 +229,7 @@ export class RealApi implements WorkbenchApi {
                 this.changes(info.id),
                 this.keyed<{ sources: ServerSource[] }>(info.id, 'GET', '/sources'),
             ]);
-            const byPath = new Map<string, Map<number, Revision>>();
-            let seq = 0;
-            for (const change of changes) {
-                seq = Math.max(seq, change.seq);
-                const revisions = byPath.get(change.path) ?? new Map<number, Revision>();
-                revisions.set(change.version, {
-                    version: change.version,
-                    content: change.op === 'delete' ? null : change.content ?? null,
-                    at: change.createdAt,
-                    seq: change.seq,
-                    hash: change.hash ?? null,
-                });
-                byPath.set(change.path, revisions);
-            }
-            const files = [...byPath.entries()].map(([path, revisions]) => ({
-                path,
-                revisions: [...revisions.values()].sort((a, b) => a.version - b.version || a.seq - b.seq),
-            })).filter((file) => file.revisions.length > 0);
-            const sources: Source[] = sourceResult.sources.map((source) => ({
-                id: source.id,
-                knowledgeId: source.knowledgeId,
-                title: source.title ?? source.knowledgeId,
-                kind: source.kind,
-                path: source.workspacePath,
-                baselineRevision: source.baselineRevision,
-                baseline: [],
-                state: source.state,
-                orgRevision: source.org.revision,
-            }));
-            const workspace: Workspace = {
-                id: info.id,
-                name: info.name,
-                orgNodeId: info.orgNodeId,
-                type: 'engineering-dev',
-                files,
-                sources,
-                seq,
-            };
-            return workspace;
+            return this.fromFullWorkspace(info, changes, sourceResult.sources);
         }));
 
         const summaries = new Map<string, ServerKnowledgeInfo>();
@@ -167,16 +239,7 @@ export class RealApi implements WorkbenchApi {
         }));
         const knowledge = await Promise.all([...summaries.values()].map(async (summary) => {
             const detail = await this.request<{ knowledge: ServerKnowledgeInfo; files: ServerKnowledgeFile[] }>('GET', `/bff/proxy/admin/org/knowledge/${SEGMENT(summary.id)}`);
-            const item: Knowledge = {
-                id: detail.knowledge.id,
-                nodeId: detail.knowledge.nodeId,
-                kind: detail.knowledge.kind,
-                title: detail.knowledge.title,
-                slug: detail.knowledge.fileName ?? detail.knowledge.slug ?? '',
-                revision: detail.knowledge.revision,
-                files: detail.files.map((file) => ({ path: file.path, content: file.content })),
-            };
-            return item;
+            return this.toKnowledge({ ...detail.knowledge, fileName: detail.knowledge.fileName ?? null, files: detail.files });
         }));
         const snapshot = { workspaces, nodes, knowledge };
         this.cached = snapshot;
@@ -266,10 +329,16 @@ export class RealApi implements WorkbenchApi {
                 name: input.name, type: 'engineering-dev', orgNodeId: input.orgNodeId, knowledgeIds: input.knowledgeIds,
             }, headers);
         this.pending.delete(preview.fingerprint);
-        const snapshot = await this.snapshot();
-        const created = snapshot.workspaces.find((workspace) => workspace.id === result.workspace.id);
-        if (!created) throw new RealApiError(502, '工作空间已创建，但读取快照失败，请刷新页面');
-        return created;
+        return {
+            id: result.workspace.id,
+            name: result.workspace.name,
+            orgNodeId: result.workspace.orgNodeId,
+            type: 'engineering-dev',
+            files: [],
+            sources: [],
+            seq: 0,
+            complete: false,
+        };
     }
 
     async inherit(id: string, input: CreateInput, preview: Preview): Promise<void> {

@@ -53,11 +53,28 @@ export interface Workspace {
     files: EngineeringFile[];
     sources: Source[];
     seq: number;
+    /** False when the object came from the metadata-only overview. */
+    complete?: boolean;
 }
 export interface Snapshot {
     workspaces: Workspace[];
     nodes: OrgNode[];
     knowledge: Knowledge[];
+}
+export interface DocumentVersion {
+    version: number;
+    op: 'upsert' | 'delete';
+    at: string;
+    seq: number;
+    hash: string | null;
+}
+export interface ChangeEvent {
+    seq: number;
+    path: string;
+    op: 'upsert' | 'delete';
+    version: number;
+    at: string;
+    hash?: string;
 }
 export interface SourceView extends Source {
     state: SourceState;
@@ -104,7 +121,11 @@ export interface KnowledgeInput {
     }[];
 }
 export interface WorkbenchApi {
+    overview(): Promise<Snapshot>;
     snapshot(): Promise<Snapshot>;
+    document(id: string, path: string, version?: number): Promise<Revision>;
+    fileHistory(id: string, path: string): Promise<DocumentVersion[]>;
+    changeHistory(id: string): Promise<ChangeEvent[]>;
     write(id: string, path: string, content: string | null, expected: number): Promise<Revision>;
     sourceDiff(id: string, source: string): Promise<SourceView>;
     adopt(id: string, source: string, expected: SourceView, confirm: boolean): Promise<void>;

@@ -42,6 +42,59 @@ test('admin routes: credentials, default type, unsupported type, Key is the wron
   assert.equal(bad.json.error.code, 'unsupported_type');
 });
 
+test('overview returns fast workspace metadata without document bodies', async (t) => {
+  const h = await harness(t);
+  const { workspace, key } = await h.create();
+  const path = '/api/workspaces/' + workspace.id + '/documents/.vibe/progress.md';
+  const current = await h.call(path, key);
+  assert.equal(current.status, 200);
+  const body = 'x'.repeat(8192);
+  assert.equal((await h.call(path, key, { method: 'PUT', body: { content: body }, headers: { 'if-match': String(current.json.version) } })).status, 200);
+  const overview = await h.call('/api/overview', ADMIN);
+  assert.equal(overview.status, 200);
+  const item = overview.json.workspaces.find((value: any) => value.id === workspace.id);
+  const file = item.files.find((value: any) => value.path === '.vibe/progress.md');
+  assert.equal(file.version, current.json.version + 1);
+  assert.equal(Object.hasOwn(file, 'content'), false);
+  assert.equal(item.sources.length, 0);
+  assert.equal(overview.json.nodes.length, 1);
+  assert.equal(overview.json.knowledge.length, 0);
+  assert.equal((await h.call('/api/overview', null)).status, 401);
+});
+
+test('changes feed and document history stay metadata-only on demand', async (t) => {
+  const h = await harness(t);
+  const { workspace, key } = await h.create();
+  const ws = '/api/workspaces/' + workspace.id;
+  const doc = ws + '/documents/.vibe/progress.md';
+  const first = await h.call(doc, key);
+  assert.equal(first.status, 200);
+  const second = await h.call(doc, key, { method: 'PUT', body: { content: 'second body' }, headers: { 'if-match': String(first.json.version) } });
+  assert.equal(second.status, 200);
+
+  const meta = await h.call(ws + '/changes?since=0&includeContent=0', key);
+  assert.equal(meta.status, 200);
+  assert.ok(meta.json.changes.length >= 2);
+  assert.ok(meta.json.changes.every((change: any) => !Object.hasOwn(change, 'content')));
+  assert.equal(meta.json.changes.at(-1).version, second.json.version);
+
+  const full = await h.call(ws + '/changes?since=0', key);
+  assert.equal(full.json.changes.at(-1).content, 'second body');
+  assert.equal((await h.call(ws + '/changes?since=0&includeContent=2', key)).status, 422);
+
+  const history = await h.call(doc + '?history=1', key);
+  assert.equal(history.status, 200);
+  assert.deepEqual(history.json.versions.map((item: any) => item.version), [first.json.version, second.json.version]);
+  assert.deepEqual(history.json.versions.map((item: any) => item.op), ['upsert', 'upsert']);
+  assert.ok(history.json.versions.every((item: any) => !Object.hasOwn(item, 'content')));
+  assert.equal((await h.call(doc + '?history=2', key)).status, 422);
+  assert.equal((await h.call(ws + '/documents/.vibe/docs/missing.md?history=1', key)).status, 404);
+
+  const old = await h.call(doc + '?version=' + first.json.version, key);
+  assert.equal(old.status, 200);
+  assert.equal(old.json.content, first.json.content);
+});
+
 test('workspace routes: connect, template changes, If-Match, tombstone, path rules, Key isolation', async (t) => {
   const h = await harness(t);
   const { workspace, key } = await h.create();

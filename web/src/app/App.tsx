@@ -28,7 +28,7 @@ export function App() { const [data, setData] = useState<Snapshot | null>(null);
     message: string;
     error: boolean;
 } | null>(null); const [query, setQuery] = useState(''); const [loading, setLoading] = useState(false); const [loadError, setLoadError] = useState(''); const guardRef = useRef<(() => boolean) | null>(null); const timer = useRef<number>(); const guard = useCallback((fn: (() => boolean) | null) => { guardRef.current = fn; }, []); const notify = useCallback((message: string, error = false) => { setToast({ message, error }); clearTimeout(timer.current); timer.current = window.setTimeout(() => setToast(null), 4200); }, []); const refresh = useCallback(async () => { setLoading(true); try {
-    setData(await api.snapshot());
+    setData(await api.overview());
     setLoadError('');
 }
 catch (e) {

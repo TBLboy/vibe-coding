@@ -13,6 +13,8 @@ export interface ChangeQuery {
   since: number;
   limit?: number;
   maxBytes?: number;
+  /** Metadata-only mode keeps hashes and sequence semantics but never selects blob content. */
+  includeContent?: boolean;
 }
 
 export interface ChangeBatch {
@@ -38,11 +40,14 @@ export function getChanges(value: DbLike, query: ChangeQuery): ChangeBatch {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 8 * 1024 * 1024) {
     throw new Error("invalid maxBytes");
   }
+  const includeContent = query.includeContent !== false;
 
   const rows = databaseOf(value).prepare(`
     SELECT s.seq AS head, c.seq, c.path, c.op, c.version, c.created_at,
-           CAST(v.content AS BLOB) AS content, v.content_hash,
-           d.version AS cur_version, d.content_hash AS cur_hash, d.deleted_at AS cur_deleted, CAST(cv.content AS BLOB) AS cur_content
+           ${includeContent ? "CAST(v.content AS BLOB)" : "NULL"} AS content,
+           v.content_hash,
+           d.version AS cur_version, d.content_hash AS cur_hash, d.deleted_at AS cur_deleted,
+           ${includeContent ? "CAST(cv.content AS BLOB)" : "NULL"} AS cur_content
       FROM workspace_seq AS s
       LEFT JOIN change AS c ON c.workspace_id = s.workspace_id AND c.seq > ?
       LEFT JOIN document AS d
@@ -84,17 +89,24 @@ export function getChanges(value: DbLike, query: ChangeQuery): ChangeBatch {
       createdAt: row.created_at,
     };
     if (row.op === "upsert") {
-      if (row.content !== null && row.content_hash !== null) {
+      if (row.content_hash !== null) {
         change.hash = row.content_hash;
-        change.content = new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(row.content);
+        if (includeContent) {
+          if (row.content === null) throw new Error("change-feed: missing upsert content");
+          change.content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(row.content);
+        }
       } else if (row.cur_deleted !== null) {
         // R12: this version was pruned and the document is deleted now; surface it as a delete.
         change.op = "delete";
-      } else if (row.cur_content !== null && row.cur_hash !== null && row.cur_version !== null) {
+      } else if (row.cur_content !== null || !includeContent) {
+        if (row.cur_hash === null || row.cur_version === null) throw new Error("change-feed: missing current upsert metadata");
         // R12: pruned version of a live document; coalesce into the current state.
         change.version = row.cur_version;
         change.hash = row.cur_hash;
-        change.content = new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(row.cur_content);
+        if (includeContent) {
+          if (row.cur_content === null) throw new Error("change-feed: missing current upsert content");
+          change.content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(row.cur_content);
+        }
       } else throw new Error("change-feed: missing upsert content");
     }
     available.push(change);

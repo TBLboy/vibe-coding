@@ -39,6 +39,10 @@ export class MockApi implements WorkbenchApi {
         f = { path, revisions: [] };
         w.files.push(f);
     } const r = { version: old + 1, content, hash: content === null ? null : hash(content), at: new Date().toISOString(), seq: ++w.seq }; f.revisions.push(r); return r; }
+    async overview() { return this.snapshot(); }
+    async document(id: string, path: string, version?: number) { await this.wait(); const file = this.workspace(id).files.find(item => item.path === path); if (!file) throw new ApiError(404, '文件不存在'); const revision = version === undefined ? latest(file) : file.revisions.find(item => item.version === version); if (!revision) throw new ApiError(404, '版本不存在'); return clone(revision); }
+    async fileHistory(id: string, path: string) { await this.wait(); const file = this.workspace(id).files.find(item => item.path === path); if (!file) throw new ApiError(404, '文件不存在'); return file.revisions.map(revision => ({ version: revision.version, op: revision.content === null ? 'delete' as const : 'upsert' as const, at: revision.at, seq: revision.seq, hash: revision.hash })); }
+    async changeHistory(id: string) { await this.wait(); return this.workspace(id).files.flatMap(file => file.revisions.map(revision => ({ seq: revision.seq, path: file.path, op: revision.content === null ? 'delete' as const : 'upsert' as const, version: revision.version, at: revision.at, ...(revision.hash === null ? {} : { hash: revision.hash }) }))).sort((a, b) => a.seq - b.seq); }
     async snapshot() { await this.wait(); return clone(this.data); }
     async write(id: string, path: string, content: string | null, expected: number) { await this.wait(); if (isTask(path) || path.startsWith('.vibe/tasks/'))
         throw new ApiError(403, 'Task 由插件 Runtime 管理，只读'); const result = this.setFile(this.workspace(id), path, content, expected); this.persist(); return clone(result); }

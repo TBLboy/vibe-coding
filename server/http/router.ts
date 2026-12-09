@@ -8,8 +8,9 @@ import { validateWorkspacePath } from "../domain/paths.ts";
 import { isAdmin } from "../domain/admin.ts";
 import { findWorkspaceByKey, getWorkspaceKey } from "../domain/key.ts";
 import { archiveWorkspace, createWorkspace, getWorkspace, listWorkspaces, renameWorkspace, updateWorkspace } from "../domain/workspace.ts";
-import { DocumentConflictError, writeDocument, deleteDocument, getDocument } from "../domain/documents.ts";
+import { DocumentConflictError, writeDocument, deleteDocument, getDocument, listDocumentVersions } from "../domain/documents.ts";
 import { getChanges } from "../domain/changes.ts";
+import { getOverview } from "../domain/overview.ts";
 import { createKnowledge, createOrgNode, deleteKnowledge, getKnowledge, getOrgNode, getOrgScope, listOrgNodes, renameOrgNode, updateKnowledge } from "../domain/org.ts";
 import { previewWorkspaceCreation } from "../domain/inherit.ts";
 import { checkKnowledgeImport, diffSource, detachSource, importKnowledge, listWorkspaceSources, updateSource } from "../domain/sources.ts";
@@ -134,6 +135,8 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
           });
       } else if (rawPath === "/api/workspaces" && method === "GET") {
         route = "workspaces.list"; admin(); reply = { status: 200, body: { workspaces: listWorkspaces(store) } };
+      } else if (rawPath === "/api/overview" && method === "GET") {
+        route = "overview"; admin(); reply = { status: 200, body: getOverview(store) };
       } else if (rawPath === "/api/org/tree" && method === "GET") {
         route = "org.tree"; admin(); reply = { status: 200, body: { nodes: listOrgNodes(store) } };
       } else if (rawPath === "/api/org/scope" && method === "GET") {
@@ -221,15 +224,24 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
             route = "changes.list"; keyed(workspaceId);
             const since = integer(parameter(url, "since"), "since", 0), limit = integer(parameter(url, "limit"), "limit", 200);
             if (limit < 1 || limit > 500) invalid("Invalid limit");
-            reply = { status: 200, body: getChanges(store, { workspaceId, since, limit }) };
+            const content = parameter(url, "includeContent");
+            if (content !== null && content !== "0" && content !== "1") invalid("Invalid includeContent");
+            reply = { status: 200, body: getChanges(store, { workspaceId, since, limit, includeContent: content !== "0" }) };
           } else if (suffix.startsWith("/documents/") && ["GET", "PUT", "DELETE"].includes(method)) {
             route = `documents.${method.toLowerCase()}`; keyed(workspaceId);
             const path = documentPath(suffix.slice("/documents/".length));
             if (method === "GET") {
-              const requested = parameter(url, "version"), version = requested === null ? undefined : integer(requested, "version");
-              if (version === 0) invalid("Invalid version");
-              const doc = getDocument(store, { workspaceId, path, version }); if (!doc) notFound();
-              reply = { status: 200, body: doc };
+              const history = parameter(url, "history");
+              if (history !== null) {
+                if (history !== "1") invalid("Invalid history");
+                const versions = listDocumentVersions(store, { workspaceId, path }); if (!versions) notFound();
+                reply = { status: 200, body: { versions } };
+              } else {
+                const requested = parameter(url, "version"), version = requested === null ? undefined : integer(requested, "version");
+                if (version === 0) invalid("Invalid version");
+                const doc = getDocument(store, { workspaceId, path, version }); if (!doc) notFound();
+                reply = { status: 200, body: doc };
+              }
             } else {
               const expectedVersion = ifMatch(req);
               const body = await readBody(req, method === "PUT" ? MAX_DOCUMENT_BODY : MAX_BODY);

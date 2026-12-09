@@ -132,6 +132,48 @@ export function getDocument(value: DbLike, lookup: DocumentLookup): DocumentReco
   return mapDocument(readStoredDocument(databaseOf(value), lookup));
 }
 
+export interface DocumentVersionInfo {
+  version: number;
+  op: "upsert" | "delete";
+  hash: string | null;
+  at: string;
+  seq: number;
+}
+
+/** Retained version metadata for one document, without version bodies. */
+export function listDocumentVersions(value: DbLike, lookup: Pick<DocumentLookup, "workspaceId" | "path">): DocumentVersionInfo[] | null {
+  if (!validateServerPath(lookup.path).ok) throw new Error("invalid document path");
+  const db = databaseOf(value);
+  const document = db.prepare(
+    "SELECT id FROM document WHERE workspace_id=? AND path=?",
+  ).get(lookup.workspaceId, lookup.path) as { id: string } | undefined;
+  if (!document) return null;
+  const rows = db.prepare(`
+    SELECT v.version, v.content_hash, v.created_at,
+           CASE WHEN v.content IS NULL THEN 'delete' ELSE 'upsert' END AS op,
+           COALESCE((
+             SELECT MAX(c.seq) FROM change c
+              WHERE c.workspace_id=? AND c.path=? AND c.version=v.version
+           ), 0) AS seq
+      FROM document_version v
+     WHERE v.document_id=?
+     ORDER BY v.version ASC
+  `).all(lookup.workspaceId, lookup.path, document.id) as Array<{
+    version: number;
+    content_hash: string | null;
+    created_at: string;
+    op: "upsert" | "delete";
+    seq: number;
+  }>;
+  return rows.map((row) => ({
+    version: row.version,
+    op: row.op,
+    hash: row.content_hash,
+    at: row.created_at,
+    seq: row.seq,
+  }));
+}
+
 export function getDocumentVersion(
   value: DbLike,
   lookup: Required<DocumentLookup>,

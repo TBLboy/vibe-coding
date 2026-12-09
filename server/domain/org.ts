@@ -214,6 +214,35 @@ export function getKnowledge(store: TeamDatabase, id: string): { knowledge: Know
   return { knowledge, files: rows.map((row) => ({ path: row.path, content: row.content, hash: row.content_hash })) };
 }
 
+export interface KnowledgeLibraryItem extends KnowledgeInfo { files: KnowledgeFile[] }
+
+/** Lists active organization knowledge without the per-node scope fan-out used by the browser. */
+export function listKnowledgeLibrary(store: TeamDatabase): KnowledgeLibraryItem[] {
+  const rows = store.db.prepare(
+    `SELECT id,node_id,kind,title,slug,file_name,revision,content_hash,created_at,updated_at,deleted_at
+       FROM org_knowledge WHERE deleted_at IS NULL ORDER BY created_at,id`,
+  ).all() as unknown as Array<{
+    id: string; node_id: string; kind: KnowledgeKind; title: string; slug: string | null; file_name: string | null;
+    revision: number; content_hash: string; created_at: string; updated_at: string; deleted_at: null;
+  }>;
+  const files = store.db.prepare(
+    `SELECT f.knowledge_id,f.path,f.content,f.content_hash
+       FROM org_knowledge_file f JOIN org_knowledge k ON k.id=f.knowledge_id
+      WHERE k.deleted_at IS NULL ORDER BY f.knowledge_id,f.path`,
+  ).all() as unknown as Array<{ knowledge_id: string; path: string; content: string; content_hash: string }>;
+  const byKnowledge = new Map<string, KnowledgeFile[]>();
+  for (const file of files) {
+    const list = byKnowledge.get(file.knowledge_id) ?? [];
+    list.push({ path: file.path, content: file.content, hash: file.content_hash });
+    byKnowledge.set(file.knowledge_id, list);
+  }
+  return rows.map((row) => ({
+    id: row.id, nodeId: row.node_id, kind: row.kind, title: row.title, slug: row.slug, fileName: row.file_name,
+    revision: row.revision, hash: row.content_hash, createdAt: row.created_at, updatedAt: row.updated_at,
+    deletedAt: row.deleted_at, files: byKnowledge.get(row.id) ?? [],
+  }));
+}
+
 export function updateKnowledge(store: TeamDatabase, id: string, expectedRevision: number, body: Record<string, unknown>, now: number): { knowledge: KnowledgeInfo; files: KnowledgeFile[] } {
   const current = getKnowledge(store, id);
   if (current.knowledge.revision !== expectedRevision) throw new ApiError(409, "precondition_failed", "Knowledge revision conflict", { currentRevision: current.knowledge.revision, currentHash: current.knowledge.hash });
