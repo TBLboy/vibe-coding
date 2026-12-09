@@ -4,9 +4,11 @@ import { lstatSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parentDirectory, resolveMemoryRoot } from "../core/memory-root.ts";
+import { validateSyncPath } from "../../shared/team-contracts/layout.ts";
 import { VibeCliError } from "./errors.ts";
 import {
   assertPublicAssetText,
+  assertNoSymlinkComponents,
   assertSafeRelativePath,
   canonicalPath,
   createTextFile,
@@ -89,17 +91,22 @@ export async function inspectProject(workspaceRootInput: string): Promise<Projec
 
   let memoryRoot = workspaceRoot;
   let memoryRootSource: ProjectInspection["memoryRootSource"] = "workspace";
+  const nearest = resolveMemoryRoot(workspaceRoot, hasMemoryDirectory);
+  if (commonRoot && hasMemoryDirectory(commonRoot) && hasMemoryDirectory(nearest) && await canonicalPath(nearest) !== await canonicalPath(commonRoot)) {
+    throw new VibeCliError("MEMORY_ROOT_CONFLICT", "Workspace and Git common repository contain different .vibe roots; choose the authoritative project root explicitly");
+  }
   if (commonRoot && hasMemoryDirectory(commonRoot)) {
     memoryRoot = commonRoot;
     memoryRootSource = "git-common-root";
   } else {
-    memoryRoot = resolveMemoryRoot(workspaceRoot, hasMemoryDirectory);
+    memoryRoot = nearest;
     if (memoryRoot !== workspaceRoot) memoryRootSource = "ancestor";
   }
   memoryRoot = await canonicalPath(memoryRoot);
 
   const agentsPath = resolve(memoryRoot, "AGENTS.md");
   const agentsExists = await exists(agentsPath);
+  if (agentsExists) await assertNoSymlinkComponents(agentsPath);
   const agentsText = agentsExists ? await readFile(agentsPath, "utf8") : "";
 
   return {
@@ -145,6 +152,7 @@ function previewFromTemplate(template: Template, root: string): {
 } {
   const files = template.files.map((file) => {
     assertSafeRelativePath(file.path, "template file path");
+    if (!validateSyncPath(file.path).ok) throw new VibeCliError("UNSAFE_PATH", `Template path is not a shared asset: ${file.path}`);
     const target = resolve(root, file.path);
     if (!isWithin(root, target)) throw new VibeCliError("UNSAFE_PATH", `Template path escapes root: ${file.path}`);
     if (typeof file.content !== "string") throw new VibeCliError("INVALID_INPUT", `Template content is missing: ${file.path}`);
@@ -153,7 +161,7 @@ function previewFromTemplate(template: Template, root: string): {
   });
   return {
     files,
-    previewToken: sha256(jsonText({ type: template.type, version: template.version, files: template.files })),
+    previewToken: sha256(jsonText({ root, type: template.type, version: template.version, files: template.files })),
   };
 }
 

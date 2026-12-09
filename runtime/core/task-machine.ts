@@ -1,5 +1,5 @@
 import type { ArtifactEvidence } from "./artifact-evidence.ts";
-import type { Mode } from "./mode.ts";
+import type { Mode } from "./policy.ts";
 
 export type TaskStatus = "active" | "blocked" | "completed" | "cancelled";
 export type TaskPhase = "prepare" | "implement" | "verify" | "review" | "complete";

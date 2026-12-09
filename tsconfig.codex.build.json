@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.core.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "noEmitOnError": true,
+    "rewriteRelativeImportExtensions": true,
+    "rootDir": ".",
+    "outDir": "codex-plugin/dist"
+  },
+  "include": [
+    "runtime/codex/cli.ts"
+  ]
+}

@@ -1,6 +1,19 @@
-# Vibe Coding V2 — Engineering Pack
+# Vibe Coding — Shared Engineering Pack
 
-> Current package: personal V2 framework for OpenCode. It contains two primary Agents (`vibe-build`, `vibe-design`) and two bounded subagents (`vibe-engineering-spec`, `vibe-reviewer`). Local regression results and host-validation limits are recorded separately; this package is not declared production-ready for every OpenCode V2 build.
+One product, two host implementations, one `.vibe/` asset contract. This repository keeps the existing OpenCode V2 implementation and shared Core, and adds the native-first Codex adapter. There is no second Task Schema, project identity or asset root.
+
+| Location | Responsibility |
+|---|---|
+| `runtime/core/`, `schemas/`, `shared/team-contracts/` | Shared policy, Task semantics, evidence and asset contracts |
+| `runtime/opencode/`, `skills/`, `scripts/vibe_v2_installer.py` | Existing OpenCode implementation |
+| `runtime/codex/`, `codex-plugin/` | Codex adapter, generated JavaScript release and on-demand methods |
+| `.agents/plugins/marketplace.json` | Local Codex marketplace |
+
+For Codex installation, update, limits and validation see [codex-plugin/README.md](codex-plugin/README.md). For maintainers: `npm ci`, `npm run verify:codex`, then `npm run verify` (the latter also exercises the existing OpenCode/Workbench suite, requiring the sibling Workbench source for two integration tests). The Codex release ships compiled JS, not the OpenCode adapter or its Session tools.
+
+## Existing OpenCode V2 documentation
+
+> OpenCode package: personal V2 framework for OpenCode. It contains two primary Agents (`vibe-build`, `vibe-design`) and two bounded subagents (`vibe-engineering-spec`, `vibe-reviewer`). Local regression results and host-validation limits are recorded separately; this package is not declared production-ready for every OpenCode V2 build.
 
 Vibe Coding V2 is a deliberately small, policy-driven framework for OpenCode. It preserves useful engineering discipline while removing mandatory process ceremony.
 

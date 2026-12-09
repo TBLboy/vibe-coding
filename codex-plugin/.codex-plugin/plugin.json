@@ -1,6 +1,6 @@
 {
   "name": "vibe-coding",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Vibe Coding engineering workflow for Codex, built on the existing runtime core and .vibe project memory.",
   "author": {
     "name": "Vibe Coding"

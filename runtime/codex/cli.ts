@@ -3,7 +3,7 @@ import { VibeCliError, errorMessage } from "./errors.ts";
 import { applyProjectInit, inspectProject, prepareProjectInit } from "./project.ts";
 import { applyReview, getTask, startTask, transitionTaskCli } from "./task.ts";
 
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 
 function parseArgs(argv: string[]) {
   if (argv.includes("--version") || argv.includes("-v")) return { versionOnly: true } as const;

@@ -10,25 +10,25 @@ This is a routing Skill, not a mandatory lifecycle. Treat the user's request and
 ## Route first
 
 1. Decide whether the work is: ordinary Codex work, a Vibe Coding consultation, or a durable engineering task.
-2. Use the existing project `AGENTS.md`, code, tests, and relevant `.vibe/` records before changing behavior.
+2. Use the existing project `AGENTS.md`, code, tests, and relevant `.vibe/` records before changing behavior. The shared template can contain conditional rules for another host’s roles and Session tools; they apply only where that host actually provides those capabilities. Never emulate missing tools, create Session files, or modify stable project rules without approval.
 3. Read only the reference documents needed for this request:
    - [business design](references/business-design.md) for ambiguous business intent or frozen requirements;
    - [engineering design](references/engineering-design.md) for material technical design;
    - [engineering delivery](references/engineering-delivery.md) for an approved implementation;
    - [engineering quality](references/engineering-quality.md) for verification, alignment, or strict review;
    - [project knowledge](references/project-knowledge.md) for durable progress, lessons, requirements, or defects.
-4. Use [Codex operations](references/codex-operations.md) only when a Task lifecycle mutation is needed.
+4. Use [Codex operations](references/codex-operations.md) when inspecting/initializing a project or controlling a Task.
 5. Use [reviewer prompt](references/reviewer-prompt.md) only for a strict Task in `review`.
 
 Never preload every reference or force a full lifecycle. A simple edit can be delivered directly with proportionate verification.
 
 ## Task depth
 
-Ask for or infer the current task depth only when it matters: `fast`, `balanced`, or `strict`. If the user does not state one, use balanced. Do not persist a Codex session mode. Once a Task starts, its policy is frozen.
+Honor the user’s explicit choice for the current task: `fast`, `balanced`, or `strict`. If the user does not state one, use balanced. Do not persist a Codex session mode. Once a Task starts, its policy is frozen.
 
 Use the existing `shouldCreateTask` semantics:
 
-- any durable signal creates a Task;
+- any of the eight durable signals creates a Task: cross-session work, recovery need, durable blocker, multiple independently trackable deliverables, persistent acceptance criteria, material decision, high risk, or durable deliverable;
 - ordinary consultation creates none;
 - fast creates none without a durable signal;
 - balanced creates one for non-trivial multi-step or cross-file work;
@@ -61,7 +61,7 @@ For a strict Task, after verification reaches `review`, create a **fresh native 
 - `findings`
 - `requiresUserDecision`
 
-The reviewer must not edit code, Task JSON, acceptance criteria, or policy, and must not call or delegate to another sub-agent. It performs only the bounded read-only inspection of this Task. If it modifies reviewed assets, the review is invalid and the affected evidence is stale. Apply the verdict only through `task apply-review`; old or mismatched digests must be rejected.
+The reviewer must not edit code, Task JSON, acceptance criteria, or policy, and must not call or delegate to another sub-agent. It performs only the bounded read-only inspection of this Task. No special read-only sandbox is required. If it modifies reviewed assets, the review is invalid and the affected evidence is stale. Apply the verdict only through `task apply-review`; old or mismatched digests must be rejected.
 
 ## Native First
 

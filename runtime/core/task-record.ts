@@ -1,4 +1,4 @@
-import { MODES } from "./mode.ts";
+import { MODES } from "./policy.ts";
 import { ENGINEERING_RISKS, type NonFileCheck, type VerificationExclusion, type VerificationScope } from "./task-machine.ts";
 
 const TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -14,12 +14,18 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
+function onlyKeys(value: Record<string, unknown>, allowed: string[], label: string, problems: string[]): void {
+  for (const key of Object.keys(value)) if (value[key] !== undefined && !allowed.includes(key)) problems.push(`${label}.${key} is not allowed by the Task Schema`);
+}
+function nonemptyStrings(value: unknown): value is string[] {
+  return isStringArray(value) && value.every(item => item.length > 0);
+}
 function oneOf(list: readonly string[], value: unknown): boolean {
   return typeof value === "string" && list.includes(value);
 }
 
 function isSafeRelativePath(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && !value.startsWith("/") && !value.includes("\\") && !value.split("/").some(segment => !segment || segment === "." || segment === ".." || segment === ".git");
+  return typeof value === "string" && value.length > 0 && !value.startsWith("/") && !/^[A-Za-z]:/.test(value) && !/[\u0000-\u001f]/u.test(value) && !value.includes("\\") && !value.split("/").some(segment => !segment || segment === "." || segment === ".." || segment === ".git");
 }
 
 function validateNonFileChecks(value: unknown, label: string, problems: string[]): value is NonFileCheck[] {
@@ -27,6 +33,8 @@ function validateNonFileChecks(value: unknown, label: string, problems: string[]
   for (const check of value) {
     if (!check || typeof check !== "object" || Array.isArray(check)) { problems.push(`${label} entries must be objects`); continue; }
     const item = check as Record<string, unknown>;
+    onlyKeys(item, ["name", "target", "revision", "status", "result", "limitations"], label, problems);
+    if (typeof item.name !== "string" || !item.name.length || typeof item.target !== "string" || !item.target.length) problems.push(`${label} entries require nonempty name and target`);
     if (["name", "target", "revision", "result"].some(key => typeof item[key] !== "string")) problems.push(`${label} entries require name, target, revision and result strings`);
     if (!oneOf(NON_FILE_STATUSES, item.status)) problems.push(`${label} entry status is invalid`);
     if (!isStringArray(item.limitations)) problems.push(`${label} entries require limitations string arrays`);
@@ -38,6 +46,7 @@ function validateNonFileChecks(value: unknown, label: string, problems: string[]
 function validateScope(value: unknown, problems: string[]): value is VerificationScope {
   if (!value || typeof value !== "object" || Array.isArray(value)) { problems.push("verification.scope must be an object"); return false; }
   const scope = value as Record<string, unknown>;
+  onlyKeys(scope, ["kind", "targets", "dependencies", "exclusions"], "verification.evidence.scope", problems);
   if (!oneOf(SCOPE_KINDS, scope.kind)) problems.push("verification.scope.kind is invalid");
   for (const key of ["targets", "dependencies"] as const) {
     if (scope[key] !== undefined && (!isStringArray(scope[key]) || (scope[key] as string[]).some(path => !isSafeRelativePath(path)))) problems.push(`verification.scope.${key} must contain safe relative paths`);
@@ -46,7 +55,8 @@ function validateScope(value: unknown, problems: string[]): value is Verificatio
     if (!Array.isArray(scope.exclusions)) problems.push("verification.scope.exclusions must be an array");
     else for (const exclusion of scope.exclusions) {
       const item = exclusion as Record<string, unknown> | null;
-      if (!item || !isSafeRelativePath(item.path) || typeof item.reason !== "string" || !item.reason.trim()) problems.push("verification.scope exclusions require safe path and reason");
+      if (item && typeof item === "object" && !Array.isArray(item)) onlyKeys(item, ["path", "reason"], "exclusion", problems);
+      if (!item || typeof item !== "object" || Array.isArray(item) || !isSafeRelativePath(item.path) || typeof item.reason !== "string" || !item.reason.trim()) problems.push("verification.scope exclusions require safe path and reason");
     }
   }
   return problems.length === 0;
@@ -61,22 +71,25 @@ export function validateTaskRecord(value: unknown, expectedTaskID?: string): str
   const problems: string[] = [];
   if (!value || typeof value !== "object" || Array.isArray(value)) return ["Task record must be a JSON object"];
   const task = value as Record<string, unknown>;
+  onlyKeys(task, ["id", "title", "goal", "doneWhen", "policy", "status", "phase", "decisions", "engineeringRisk", "verification", "review", "blocker", "cancelReason", "nextAction"], "task", problems);
 
   if (typeof task.id !== "string" || !TASK_ID_PATTERN.test(task.id)) problems.push("id must use 1-128 letters, digits, hyphens or underscores");
   else if (expectedTaskID !== undefined && task.id !== expectedTaskID) problems.push(`id ${task.id} does not match ${expectedTaskID}`);
   if (typeof task.title !== "string" || !task.title.trim()) problems.push("title is required");
   if (typeof task.goal !== "string" || !task.goal.trim()) problems.push("goal is required");
-  if (!isStringArray(task.doneWhen)) problems.push("doneWhen must be an array of strings");
+  if (!nonemptyStrings(task.doneWhen) || new Set(task.doneWhen).size !== task.doneWhen.length) problems.push("doneWhen must contain unique nonempty strings");
   if (!oneOf(MODES, task.policy)) problems.push("policy must be fast, balanced or strict");
   if (!oneOf(STATUSES, task.status)) problems.push("status is invalid");
   if (!oneOf(PHASES, task.phase)) problems.push("phase is invalid");
-  if (!isStringArray(task.decisions)) problems.push("decisions must be an array of strings");
+  if (!nonemptyStrings(task.decisions)) problems.push("decisions must be an array of strings");
   if (task.engineeringRisk !== undefined && !oneOf(ENGINEERING_RISKS, task.engineeringRisk)) problems.push("engineeringRisk must be quick, standard or strict");
 
   const verification = task.verification;
-  if (!verification || typeof verification !== "object") problems.push("verification object is required");
+  if (!verification || typeof verification !== "object" || Array.isArray(verification)) problems.push("verification object is required");
   else {
     const record = verification as Record<string, unknown>;
+    onlyKeys(record, ["status", "summary", "checks", "limitations", "notApplicableReason", "evidence", "nonFileChecks"], "verification", problems);
+    if (record.notApplicableReason !== undefined && (typeof record.notApplicableReason !== "string" || !record.notApplicableReason.length)) problems.push("verification.notApplicableReason must be nonempty");
     if (!oneOf(VERIFICATION_STATUSES, record.status)) problems.push("verification.status is invalid");
     if (typeof record.summary !== "string") problems.push("verification.summary must be a string");
     if (!isStringArray(record.checks)) problems.push("verification.checks must be an array of strings");
@@ -87,7 +100,8 @@ export function validateTaskRecord(value: unknown, expectedTaskID?: string): str
       const e = record.evidence as Record<string, unknown> | null;
       const scope = e && e.scope;
       const emptyAllowed = scope && typeof scope === "object" && !Array.isArray(scope) && (scope as Record<string, unknown>).kind === "non_file";
-      if (!e || typeof e.root !== "string" || (e.memoryRoot !== undefined && typeof e.memoryRoot !== "string") || !isStringArray(e.paths) || (!e.paths.length && !emptyAllowed) || typeof e.digest !== "string" || !/^[a-f0-9]{64}$/.test(e.digest)) problems.push("verification.evidence is invalid");
+      if (!e || typeof e !== "object" || Array.isArray(e) || typeof e.root !== "string" || !e.root.length || (e.memoryRoot !== undefined && (typeof e.memoryRoot !== "string" || !e.memoryRoot.length)) || !nonemptyStrings(e.paths) || new Set(e.paths).size !== e.paths.length || e.paths.some(path => !isSafeRelativePath(path)) || (!e.paths.length && !emptyAllowed) || typeof e.digest !== "string" || !/^[a-f0-9]{64}$/.test(e.digest)) problems.push("verification.evidence is invalid");
+      if (e && typeof e === "object" && !Array.isArray(e)) onlyKeys(e, ["root", "memoryRoot", "paths", "digest", "scope"], "verification.evidence", problems);
       if (e?.scope !== undefined) validateScope(e.scope, problems);
     }
     if (record.nonFileChecks !== undefined) validateNonFileChecks(record.nonFileChecks, "verification.nonFileChecks", problems);
@@ -101,15 +115,17 @@ export function validateTaskRecord(value: unknown, expectedTaskID?: string): str
 
   if (task.review !== undefined) {
     const review = task.review;
-    if (!review || typeof review !== "object") problems.push("review must be an object when present");
+    if (!review || typeof review !== "object" || Array.isArray(review)) problems.push("review must be an object when present");
     else {
       const record = review as Record<string, unknown>;
+      onlyKeys(record, ["verdict", "findings", "repairRounds"], "review", problems);
       if (!oneOf(REVIEW_VERDICTS, record.verdict)) problems.push("review.verdict is invalid");
       if (!Array.isArray(record.findings)) problems.push("review.findings must be an array");
       else {
         for (const finding of record.findings) {
           const item = finding as Record<string, unknown> | null;
-          if (!item || typeof item !== "object" || !oneOf(FINDING_SEVERITIES, item.severity) ||
+          if (item && typeof item === "object" && !Array.isArray(item)) onlyKeys(item, ["severity", "requirement", "location", "problem", "requiredChange"], "review.finding", problems);
+          if (!item || typeof item !== "object" || Array.isArray(item) || !oneOf(FINDING_SEVERITIES, item.severity) ||
             ["requirement", "location", "problem", "requiredChange"].some((key) => typeof item[key] !== "string" || !String(item[key]).trim())) {
             problems.push("review.findings entries must carry severity, requirement, location, problem and requiredChange");
             break;
@@ -123,7 +139,7 @@ export function validateTaskRecord(value: unknown, expectedTaskID?: string): str
   }
 
   for (const key of ["blocker", "cancelReason", "nextAction"]) {
-    if (task[key] !== undefined && typeof task[key] !== "string") problems.push(`${key} must be a string when present`);
+    if (task[key] !== undefined && (typeof task[key] !== "string" || (key !== "nextAction" && !task[key].length))) problems.push(`${key} must be a string when present`);
   }
 
   // Cross-field invariants from the Task state machine.
@@ -140,6 +156,20 @@ export function validateTaskRecord(value: unknown, expectedTaskID?: string): str
   if (["review", "complete"].includes(String(task.phase)) && !["passed", "not_applicable"].includes(String(verificationState?.status))) problems.push("review or complete requires sufficient verification");
   if (task.policy !== "strict" && review !== undefined) problems.push("only strict Tasks may have review records");
   if (task.policy === "strict" && task.phase === "complete" && review?.verdict !== "go") problems.push("strict completion requires reviewer go");
+  if (review && ["conditional", "no-go"].includes(String(review.verdict)) && Array.isArray(review.findings) && !review.findings.length) problems.push("conditional or no-go requires findings");
   if (review && ["go", "pending"].includes(String(review.verdict)) && Array.isArray(review.findings) && review.findings.length) problems.push("go or pending requires no findings");
+  return problems;
+}
+
+/** New writes must also satisfy the unchanged published JSON Schema. The read
+ * validator intentionally recognizes the existing Core's non-file-only legacy
+ * representations (empty evidence paths or empty checks with structured checks).
+ * Do not rewrite historical Task records to remove these differences. */
+export function validateTaskRecordForWrite(value: unknown, expectedTaskID?: string): string[] {
+  const problems = validateTaskRecord(value, expectedTaskID);
+  if (problems.length) return problems;
+  const verification = (value as { verification: { status: string; checks: string[]; evidence?: { paths: string[] } } }).verification;
+  if (verification.evidence && !verification.evidence.paths.length) problems.push("Task Schema requires nonempty verification.evidence.paths when evidence is present");
+  if (verification.status === "passed" && !verification.checks.length) problems.push("Task Schema requires nonempty verification.checks for passed verification");
   return problems;
 }

@@ -15,3 +15,5 @@ Return exactly one JSON object and no surrounding prose:
 ```
 
 For a non-go verdict, provide at least one finding with `severity`, `requirement`, `location`, `problem`, and `requiredChange`. Findings must be objective and tied to the current requirement and evidence. If evidence is insufficient, say what evidence is missing; do not turn uncertainty into a fabricated defect. Do not claim a `go` when the current Task or evidence digest is not the one you reviewed.
+
+Check each relevant acceptance claim against the actual production path, retained contracts, current changed files and the stated verification subject/oracle/limitations. Look for missing wiring, negative paths, regressions, failure/permissions and unsupported conclusions. Rank findings by material impact, cite a specific location and the smallest corrective action or missing evidence. Do not require unrelated scope expansion. A valid native child may have write-capable tools; your assignment is inspection only, not a permission sandbox. Return a decision after independent inspection, not an implementation summary or a new verification claim.

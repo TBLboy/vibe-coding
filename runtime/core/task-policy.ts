@@ -1,4 +1,4 @@
-import type { Mode } from "./mode.ts";
+import type { Mode } from "./policy.ts";
 
 /** Semantic guidance for the main Agent, not an automatic classifier or a Runtime gate. */
 export interface TaskNeedSignals {

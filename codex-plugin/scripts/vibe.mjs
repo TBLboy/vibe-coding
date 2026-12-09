@@ -1,4 +1,3 @@
 #!/usr/bin/env node
-import { main } from "../runtime/codex/cli.ts";
-
+import { main } from "../dist/runtime/codex/cli.js";
 process.exitCode = await main(process.argv.slice(2));

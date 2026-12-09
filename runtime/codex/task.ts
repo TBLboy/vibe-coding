@@ -1,10 +1,10 @@
-import { readFile, unlink } from "node:fs/promises";
+import { unlink } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { evidenceCurrent, fingerprintArtifacts, type ArtifactEvidence } from "../core/artifact-evidence.ts";
 import { createTask, ENGINEERING_RISKS, transitionTask, type EngineeringRisk, type Task, type TaskEvent, type VerificationScope } from "../core/task-machine.ts";
-import { validateTaskRecord } from "../core/task-record.ts";
+import { validateTaskRecord, validateTaskRecordForWrite } from "../core/task-record.ts";
 import { VibeCliError } from "./errors.ts";
-import { assertSafeId, canonicalPath, createJsonFile, exists, fileDigest, isWithin, jsonText, readJsonFile, replaceJsonFile, sha256 } from "./paths.ts";
+import { assertSafeId, assertSafeRelativePath, canonicalPath, createJsonFile, exists, fileDigest, isWithin, jsonText, readJsonSnapshot, replaceJsonFile, sha256 } from "./paths.ts";
 import { inspectProject, type ProjectInspection } from "./project.ts";
 import {
   readTaskReceipt,
@@ -50,8 +50,8 @@ function taskPath(inspection: ProjectInspection, taskId: string): string {
   return resolve(inspection.memoryRoot, ".vibe", "tasks", `${taskId}.json`);
 }
 
-function validateTask(task: unknown, taskId: string): asserts task is Task {
-  const problems = validateTaskRecord(task, taskId);
+function validateTask(task: unknown, taskId: string, writing = false): asserts task is Task {
+  const problems = (writing ? validateTaskRecordForWrite : validateTaskRecord)(task, taskId);
   if (problems.length) throw new VibeCliError("TASK_INVALID", `Task validation failed: ${problems.join("; ")}`);
 }
 
@@ -61,6 +61,7 @@ async function assertEvidenceInsideProject(evidence: ArtifactEvidence | undefine
     if (typeof evidence.root !== "string" || !evidence.root.trim() || !isAbsolute(evidence.root)) {
       throw new VibeCliError("UNSAFE_PATH", "Evidence root must be an absolute path");
     }
+    if (!isWithin(inspection.workspaceRoot, resolve(evidence.root))) throw new VibeCliError("UNSAFE_PATH", "Evidence root must stay inside the resolved project workspace");
     const root = await canonicalPath(evidence.root);
     if (!isWithin(inspection.workspaceRoot, root)) {
       throw new VibeCliError("UNSAFE_PATH", "Evidence root must stay inside the resolved project workspace");
@@ -70,6 +71,7 @@ async function assertEvidenceInsideProject(evidence: ArtifactEvidence | undefine
     if (typeof evidence.memoryRoot !== "string" || !evidence.memoryRoot.trim() || !isAbsolute(evidence.memoryRoot)) {
       throw new VibeCliError("UNSAFE_PATH", "Evidence memoryRoot must be an absolute path");
     }
+    if (resolve(evidence.memoryRoot) !== inspection.memoryRoot) throw new VibeCliError("UNSAFE_PATH", "Evidence memoryRoot must match the resolved project memory root");
     const memoryRoot = await canonicalPath(evidence.memoryRoot);
     if (memoryRoot !== inspection.memoryRoot) {
       throw new VibeCliError("UNSAFE_PATH", "Evidence memoryRoot must match the resolved project memory root");
@@ -81,17 +83,34 @@ async function loadTask(workspaceRoot: string, taskId: string): Promise<LoadedTa
   const inspection = await inspectProject(workspaceRoot);
   requireMemory(inspection);
   const taskFile = taskPath(inspection, taskId);
-  let task: unknown;
+  let snapshot: Awaited<ReturnType<typeof readJsonSnapshot>>;
   try {
-    task = await readJsonFile(taskFile);
+    snapshot = await readJsonSnapshot(taskFile);
   } catch (error) {
-    if (error instanceof VibeCliError && error.code === "TASK_NOT_FOUND") throw error;
+    if (error instanceof VibeCliError) throw error;
     throw new VibeCliError("TASK_INVALID", `Unable to read Task ${taskId}`);
   }
+  const task = snapshot.value;
   validateTask(task, taskId);
-  await assertEvidenceInsideProject(task.verification.evidence, inspection);
-  const text = await readFile(taskFile, "utf8");
-  return { inspection, task, taskDigest: sha256(text), taskFile };
+  // Historical evidence is data, not authority to access another machine/path.
+  return { inspection, task, taskDigest: snapshot.digest, taskFile };
+}
+
+async function requireCurrentEvidence(loaded: LoadedTask): Promise<void> {
+  const evidence = loaded.task.verification.evidence;
+  if (evidence) {
+    try {
+      await assertEvidenceInsideProject(evidence, loaded.inspection);
+      if (await canonicalPath(evidence.root) !== loaded.inspection.workspaceRoot) throw new Error("Different code execution root");
+      for (const path of [...evidence.paths, ...(evidence.scope?.targets ?? []), ...(evidence.scope?.dependencies ?? []), ...(evidence.scope?.exclusions ?? []).map(item => item.path)]) assertSafeRelativePath(path, "recorded verification path");
+      if (await evidenceCurrent(evidence)) return;
+    } catch { /* An old environment is not current verification. */ }
+  } else if (loaded.task.verification.nonFileChecks?.length) {
+    // External observations cannot be re-fingerprinted locally; the caller
+    // must re-confirm their declared target/revision and actual result.
+    return;
+  }
+  throw new VibeCliError("STALE_EVIDENCE", "Verification evidence is missing, stale or belongs to another execution root; re-run verification", 3);
 }
 
 function reviewBinding(task: Task, taskDigest: string): ReviewBinding {
@@ -157,8 +176,12 @@ export async function startTask(input: {
   const id = input.task.id ?? makeTaskId(input.task.title);
   assertSafeId(id);
   const target = taskPath(inspection, id);
-  if (await exists(target) || await exists(taskReceiptPath(inspection.memoryRoot, id))) {
-    throw new VibeCliError("EXISTING_ASSET_CONFLICT", `Task already exists: ${id}`);
+  if (await exists(target)) throw new VibeCliError("EXISTING_ASSET_CONFLICT", `Task already exists: ${id}`);
+  try {
+    if (await exists(taskReceiptPath(inspection.memoryRoot, id))) throw new VibeCliError("EXISTING_ASSET_CONFLICT", `Task receipt already exists: ${id}`);
+  } catch (error) {
+    if (error instanceof VibeCliError) throw error;
+    throw new VibeCliError("HOST_UNAVAILABLE", "Task start did not complete; ownership receipt location is unavailable", 4);
   }
   const task = createTask({
     id,
@@ -168,7 +191,7 @@ export async function startTask(input: {
     policy: input.task.policy,
   });
   if (input.task.engineeringRisk) task.engineeringRisk = input.task.engineeringRisk;
-  validateTask(task, id);
+  validateTask(task, id, true);
   const taskDigest = sha256(jsonText(task));
   let taskCreated = false;
   try {
@@ -246,7 +269,17 @@ export async function transitionTaskCli(input: {
     if (event.evidence !== undefined && (!event.evidence || typeof event.evidence !== "object" || Array.isArray(event.evidence))) {
       throw new VibeCliError("INVALID_TRANSITION", "begin_verification evidence must be an object when present");
     }
+    const scope = event.scope as VerificationScope;
+    if (!["files", "non_file", "mixed"].includes(scope.kind)) throw new VibeCliError("INVALID_TRANSITION", "Invalid verification scope kind");
+    for (const list of [scope.targets, scope.dependencies]) {
+      if (list !== undefined && !Array.isArray(list)) throw new VibeCliError("INVALID_TRANSITION", "Scope paths must be arrays");
+      for (const path of list ?? []) assertSafeRelativePath(path, "verification scope path");
+    }
+    if (scope.exclusions !== undefined && !Array.isArray(scope.exclusions)) throw new VibeCliError("INVALID_TRANSITION", "Scope exclusions must be an array");
+    for (const exclusion of scope.exclusions ?? []) assertSafeRelativePath(exclusion?.path, "verification exclusion");
     const suppliedEvidence = event.evidence as ArtifactEvidence | undefined;
+    if (suppliedEvidence?.paths !== undefined && !Array.isArray(suppliedEvidence.paths)) throw new VibeCliError("INVALID_TRANSITION", "Evidence paths must be an array");
+    for (const path of suppliedEvidence?.paths ?? []) assertSafeRelativePath(path, "artifact path");
     await assertEvidenceInsideProject(suppliedEvidence, loaded.inspection);
     let evidence: ArtifactEvidence;
     try {
@@ -259,13 +292,24 @@ export async function transitionTaskCli(input: {
     } catch (error) {
       throw new VibeCliError("INVALID_TRANSITION", error instanceof Error ? error.message : String(error));
     }
-    event = { ...event, evidence };
+    if (!evidence.paths.length && ((scope.targets?.length ?? 0) > 0 || (scope.dependencies?.length ?? 0) > 0 || (scope.exclusions?.length ?? 0) > 0)) throw new VibeCliError("INVALID_TRANSITION", "Cannot discard a file scope; select real artifacts or declare a pure non-file check");
+    if (!evidence.paths.length && scope.kind !== "non_file") throw new VibeCliError("INVALID_TRANSITION", "File verification requires actual artifact paths");
+    if (scope.kind !== "files" && (!Array.isArray(event.nonFileChecks) || !event.nonFileChecks.length)) throw new VibeCliError("INVALID_TRANSITION", "Non-file verification requires at least one declared non-file check");
+    // The published Schema cannot express an empty file-evidence list. For a
+    // genuinely non-file-only scope, bind the structured nonFileChecks in the
+    // Task itself, without inventing a file artifact or modifying the Schema.
+    event = { ...event, evidence: evidence.paths.length ? evidence : undefined };
   }
   if (event.type === "verification_passed" && event.status !== undefined && !["passed", "not_applicable"].includes(String(event.status))) {
     throw new VibeCliError("INVALID_TRANSITION", "verification_passed status must be passed or not_applicable");
   }
-  if (event.type === "verification_passed" && loaded.task.verification.evidence && !await evidenceCurrent(loaded.task.verification.evidence)) {
-    throw new VibeCliError("STALE_EVIDENCE", "Verification evidence is stale; re-run verification", 3);
+  if (event.type === "verification_passed") {
+    await requireCurrentEvidence(loaded);
+    // Existing Schema requires a textual check list in addition to structured
+    // non-file checks. Use the actual submitted results, never fabricate checks.
+    if (event.status !== "not_applicable" && (!Array.isArray(event.checks) || !event.checks.length) && Array.isArray(event.nonFileChecks)) {
+      event = { ...event, checks: event.nonFileChecks.map(check => `${check.name}: ${check.result}`) };
+    }
   }
   let updated: Task;
   try {
@@ -273,15 +317,18 @@ export async function transitionTaskCli(input: {
   } catch (error) {
     throw new VibeCliError("INVALID_TRANSITION", error instanceof Error ? error.message : String(error));
   }
-  validateTask(updated, input.taskId);
+  validateTask(updated, input.taskId, true);
   const updatedDigest = await replaceJsonFile(loaded.taskFile, updated, loaded.taskDigest);
-  await writeTaskReceiptForRoot(loaded.inspection.memoryRoot, {
-    taskId: input.taskId,
-    policy: updated.policy,
-    taskDigest: updatedDigest,
-    ...(receipt.review ? { review: receipt.review } : {}),
-  });
+  await updateReceiptAfterWrite(loaded, updatedDigest, updated.policy, receipt.review);
   return { task: updated, taskDigest: updatedDigest, reviewBinding: reviewBinding(updated, updatedDigest), memoryRoot: loaded.inspection.memoryRoot };
+}
+
+async function updateReceiptAfterWrite(loaded: LoadedTask, taskDigest: string, policy: Task["policy"], review?: ReviewReceipt): Promise<void> {
+  try {
+    await writeTaskReceiptForRoot(loaded.inspection.memoryRoot, { taskId: loaded.task.id, policy, taskDigest, ...(review ? { review } : {}) });
+  } catch (error) {
+    throw new VibeCliError("HOST_UNAVAILABLE", "Task file was written but its ownership receipt could not be updated; stop writing and inspect the Task/receipt mismatch", 4, { taskId: loaded.task.id, taskDigest, cause: error instanceof Error ? error.message : String(error) });
+  }
 }
 
 export async function applyReview(input: {
@@ -310,7 +357,7 @@ export async function applyReview(input: {
       throw new VibeCliError("INVALID_REVIEW", "Each finding requires severity and nonempty requirement, location, problem and requiredChange fields");
     }
   }
-  if (!input.reviewerAgentId?.trim()) throw new VibeCliError("REVIEWER_ID_REQUIRED", "reviewerAgentId is required");
+  if (typeof input.reviewerAgentId !== "string" || !input.reviewerAgentId.trim()) throw new VibeCliError("REVIEWER_ID_REQUIRED", "reviewerAgentId is required");
   if (input.review.requiresUserDecision !== undefined && typeof input.review.requiresUserDecision !== "boolean") {
     throw new VibeCliError("INVALID_REVIEW", "requiresUserDecision must be a boolean when present");
   }
@@ -326,9 +373,7 @@ export async function applyReview(input: {
   if (input.reviewedEvidenceDigest !== currentEvidenceDigest) {
     throw new VibeCliError("STALE_REVIEW", "Reviewer examined an older evidence digest", 3);
   }
-  if (loaded.task.verification.evidence && !await evidenceCurrent(loaded.task.verification.evidence)) {
-    throw new VibeCliError("STALE_EVIDENCE", "Verification evidence is stale; re-run verification", 3);
-  }
+  await requireCurrentEvidence(loaded);
   if (!["go", "conditional", "no-go"].includes(input.review.verdict)) {
     throw new VibeCliError("INVALID_REVIEW", "Review verdict is invalid");
   }
@@ -355,7 +400,7 @@ export async function applyReview(input: {
   } catch (error) {
     throw new VibeCliError("INVALID_REVIEW", error instanceof Error ? error.message : String(error));
   }
-  validateTask(updated, input.taskId);
+  validateTask(updated, input.taskId, true);
   const updatedDigest = await replaceJsonFile(loaded.taskFile, updated, loaded.taskDigest);
   const review: ReviewReceipt = {
     reviewerAgentId: input.reviewerAgentId,
@@ -363,11 +408,6 @@ export async function applyReview(input: {
     reviewedEvidenceDigest: input.reviewedEvidenceDigest,
     verdict: input.review.verdict,
   };
-  await writeTaskReceiptForRoot(loaded.inspection.memoryRoot, {
-    taskId: input.taskId,
-    policy: updated.policy,
-    taskDigest: updatedDigest,
-    review,
-  });
+  await updateReceiptAfterWrite(loaded, updatedDigest, updated.policy, review);
   return { task: updated, taskDigest: updatedDigest, reviewBinding: reviewBinding(updated, updatedDigest), receiptReview: review, memoryRoot: loaded.inspection.memoryRoot };
 }

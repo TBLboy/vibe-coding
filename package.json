@@ -1,9 +1,9 @@
 {
-  "name": "vibe-coding-v2-engineering-pack",
+  "name": "vibe-coding-engineering-pack",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "A minimal, policy-driven Vibe Coding framework baseline for OpenCode V2.",
+  "description": "Shared Vibe Coding engineering core with OpenCode and Codex host implementations.",
   "engines": {
     "node": ">=22.6.0"
   },

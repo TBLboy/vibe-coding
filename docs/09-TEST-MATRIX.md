@@ -313,3 +313,13 @@ The existing L1/L2 suite remains unchanged in scope. The installer regression al
 - Live target-host checks must verify Design → Specialist delegation, Build → Reviewer strict authorization, Reviewer/Specialist mutual isolation, child model inheritance, background completion, normal source reads, known secret/private-memory read denials, Skill allowlisting, and the absence of shell/grep/Task/Memory/workspace/nested-Agent access.
 - The Specialist's `glob` permission is not a hard project-root boundary because OpenCode matches `glob` permission against the requested pattern rather than its separate `path` argument. Its spec-write path permission also cannot distinguish creating a new file from overwriting an existing file because `edit` covers edit/write/patch. Both limitations require explicit disposable-project host tests; prompt instructions are not hard enforcement.
 - Real-model behavior cases from the Stage 04 checkpoint remain to be run with a fixed model and disposable repositories. Local package tests and static assertions are not a substitute.
+
+## Codex adapter 0.1.1 — local release regression
+
+Run `npm run verify:codex` before `npm run verify` (sequentially; the former rebuilds the release). Source validation and local CLI tests are not a native Codex desktop test.
+
+- `codex-plugin-package.test.ts`: real copied release in a separate temporary folder, normal Node without type-strip flags, template init, balanced lifecycle, no OpenCode runtime/session/permission/tool code or TypeScript in the compiled import graph.
+- `codex-release-regressions.test.ts`: historical foreign paths and nested-directory reads; owned current-root freshness; invalid schema shapes and legacy non-file read forms; pure non-file declaration/result identity; actual shared scanner exclusion and private receipt boundary; atomic create-only race; preview-to-root binding; malformed UTF-8/reserved filename.
+- Existing `codex-task`, `codex-review-binding`, `codex-project`, `codex-boundaries`, and `codex-native-first` tests retain lifecycle, digest, reviewer result, conflict, storage and no-background assertions.
+- Optional `python3 scripts/verify-codex-schema.py` exercises actual compiled CLI records and compares the shared write validator against the unchanged Draft 2020-12 Schema with invalid mutation fixtures (requires Python jsonschema only for this independent dev check).
+- P0 desktop gates remain: native marketplace install, real Skill activation and tool access, actual native fresh child result, disable/remove and ordinary-work paired evaluation on the target host. Test child IDs and fixtures do not establish host attestation or independent native execution.

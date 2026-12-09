@@ -1,14 +1,5 @@
-export const MODES = ["fast", "balanced", "strict"] as const;
-
-export type Mode = (typeof MODES)[number];
-
-export function isMode(value: unknown): value is Mode {
-  return typeof value === "string" && (MODES as readonly string[]).includes(value);
-}
-
-export function normalizeMode(value: unknown): Mode {
-  return isMode(value) ? value : "balanced";
-}
+import type { Mode } from "./policy.ts";
+export { MODES, isMode, normalizeMode, type Mode } from "./policy.ts";
 
 export function modeStorageKey(sessionID: string): string {
   if (!sessionID.trim()) throw new Error("sessionID must not be empty");

@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { MAX_DOCUMENT_BYTES, validText } from "../../shared/team-contracts/limits.ts";
+import { MAX_DOCUMENT_BYTES, validText, decodeText } from "../../shared/team-contracts/limits.ts";
+import { validateServerPath } from "../../shared/team-contracts/layout.ts";
 import { VibeCliError } from "./errors.ts";
 
 export function sha256(value: string | Buffer): string {
@@ -29,13 +30,13 @@ export function assertSafeRelativePath(path: unknown, label = "path"): asserts p
   if (typeof path !== "string" || !path.trim() || isAbsolute(path) || path.includes("\\")) {
     throw new VibeCliError("UNSAFE_PATH", `${label} must be a non-empty safe relative path`);
   }
-  if (path.split("/").some((segment) => !segment || segment === "." || segment === ".." || segment === ".git")) {
+  if (!validateServerPath(path).ok || path.split("/").some((segment) => segment.toLowerCase() === ".git" || /[<>:"|?*]/u.test(segment))) {
     throw new VibeCliError("UNSAFE_PATH", `${label} contains an unsafe segment`);
   }
 }
 
 export function assertSafeId(value: unknown, label = "taskId"): asserts value is string {
-  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(value)) {
     throw new VibeCliError("INVALID_INPUT", `${label} must use 1-128 letters, digits, hyphens or underscores`);
   }
 }
@@ -64,7 +65,7 @@ export async function exists(path: string): Promise<boolean> {
   }
 }
 
-async function assertNoSymlinkComponents(path: string): Promise<void> {
+export async function assertNoSymlinkComponents(path: string): Promise<void> {
   let current = resolve(path);
   for (;;) {
     try {
@@ -83,25 +84,36 @@ async function assertNoSymlinkComponents(path: string): Promise<void> {
 
 export async function fileDigest(path: string): Promise<string> {
   await assertNoSymlinkComponents(path);
+  if (!(await lstat(path)).isFile()) throw new VibeCliError("UNSAFE_PATH", "Expected a regular file");
   return sha256(await readFile(path));
 }
 
-export async function readJsonFile(path: string): Promise<unknown> {
+export async function readJsonSnapshot(path: string): Promise<{ value: unknown; digest: string }> {
   await assertNoSymlinkComponents(path);
-  let text: string;
+  let bytes: Buffer;
   try {
-    text = await readFile(path, "utf8");
+    const stat = await lstat(path);
+    if (!stat.isFile()) throw new VibeCliError("UNSAFE_PATH", "Expected a regular JSON file");
+    if (stat.size > MAX_DOCUMENT_BYTES) throw new VibeCliError("ASSET_TOO_LARGE", "JSON file exceeds the 1 MiB shared-asset limit");
+    bytes = await readFile(path);
   } catch (error) {
+    if (error instanceof VibeCliError) throw error;
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       throw new VibeCliError("TASK_NOT_FOUND", `File not found: ${path}`, 2);
     }
     throw new VibeCliError("HOST_UNAVAILABLE", `Unable to read file: ${path}`, 4);
   }
   try {
-    return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    if (bytes.length > MAX_DOCUMENT_BYTES) throw new Error("JSON too large");
+    const text = decodeText(bytes);
+    return { value: JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text), digest: sha256(bytes) };
   } catch {
     throw new VibeCliError("TASK_INVALID", `Invalid UTF-8 JSON: ${path}`, 2);
   }
+}
+
+export async function readJsonFile(path: string): Promise<unknown> {
+  return (await readJsonSnapshot(path)).value;
 }
 
 async function writeTemp(path: string, text: string): Promise<string> {
@@ -109,7 +121,7 @@ async function writeTemp(path: string, text: string): Promise<string> {
   await assertNoSymlinkComponents(path);
   await mkdir(dirname(path), { recursive: true });
   await assertNoSymlinkComponents(path);
-  const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
+  const temp = resolve(dirname(path), `.tmp-${randomUUID()}`);
   await writeFile(temp, text, { encoding: "utf8", flag: "wx", mode: 0o600 });
   return temp;
 }
@@ -118,10 +130,12 @@ export async function createTextFile(path: string, text: string): Promise<void> 
   if (await exists(path)) throw new VibeCliError("EXISTING_ASSET_CONFLICT", `Refusing to overwrite ${path}`, 2);
   const temp = await writeTemp(path, text);
   try {
-    if (await exists(path)) throw new VibeCliError("EXISTING_ASSET_CONFLICT", `Refusing to overwrite ${path}`, 2);
-    await rename(temp, path);
+    // Atomic no-clobber publication (same-directory hard link).
+    await link(temp, path);
+    await unlink(temp).catch(() => undefined);
   } catch (error) {
     await unlink(temp).catch(() => undefined);
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new VibeCliError("EXISTING_ASSET_CONFLICT", `Refusing to overwrite ${path}`, 2);
     throw error;
   }
 }

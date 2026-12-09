@@ -1,8 +1,8 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
-import type { Mode } from "../core/mode.ts";
+import { join, resolve } from "node:path";
+import type { Mode } from "../core/policy.ts";
 import { VibeCliError } from "./errors.ts";
-import { createJsonFile, exists, fileDigest, readJsonFile, replaceJsonFile, sha256 } from "./paths.ts";
+import { createJsonFile, exists, fileDigest, isWithin, readJsonFile, replaceJsonFile, sha256 } from "./paths.ts";
 
 export interface ReviewReceipt {
   reviewerAgentId: string;
@@ -30,7 +30,9 @@ export function memoryRootDigest(memoryRoot: string): string {
 }
 
 export function taskReceiptPath(memoryRoot: string, taskId: string): string {
-  return join(codexHome(), "vibe-coding", "task-receipts", memoryRootDigest(memoryRoot), `${taskId}.json`);
+  const path = resolve(codexHome(), "vibe-coding", "task-receipts", memoryRootDigest(memoryRoot), `${taskId}.json`);
+  if ([".vibe", ".opencode/skill"].some(dir => isWithin(resolve(memoryRoot, dir), path))) throw new VibeCliError("UNSAFE_PATH", "CODEX_HOME receipt cannot be inside the shared asset tree");
+  return path;
 }
 
 function validateReceipt(value: unknown): value is TaskReceipt {

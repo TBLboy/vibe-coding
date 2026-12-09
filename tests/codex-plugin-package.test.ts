@@ -16,9 +16,9 @@ test("Codex package manifests, Skill routing and version stay consistent", async
   assert.equal(marketplace.plugins[0].name, "vibe-coding");
   assert.equal(marketplace.plugins[0].source.path, "./codex-plugin");
   assert.equal(manifest.name, "vibe-coding");
-  assert.equal(manifest.version, "0.1.0");
-  assert.match(skill, /^---\nname: vibe-coding/m);
-  assert.match(cli, /const VERSION = "0\.1\.0"/);
+  assert.equal(manifest.version, "0.1.1");
+  assert.match(skill, /^---\r?\nname: vibe-coding/m);
+  assert.match(cli, /const VERSION = "0\.1\.1"/);
   assert.ok(!skill.includes(".vibe/v3/"));
   assert.ok(!skill.includes("operationId"));
   assert.ok(!cli.includes("operationId"));
@@ -41,4 +41,40 @@ test("Reviewer prompt requires task and evidence digest binding", async () => {
   assert.match(prompt, /Do not edit files/);
   assert.match(prompt, /Do not call or delegate to another sub-agent/);
   assert.match(prompt, /exactly one JSON object/);
+});
+
+test("compiled installation is self-contained and excludes host-specific source", async (t) => {
+  const { cp, mkdtemp, mkdir, readdir, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { execFileSync } = await import("node:child_process");
+  const base = await mkdtemp(join(tmpdir(), "vibe-release-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const plugin = join(base, "plugin"), project = join(base, "project");
+  await cp(join(root, "codex-plugin"), plugin, { recursive: true });
+  await mkdir(project);
+  const files = (await readdir(plugin, { recursive: true })).map(path => path.replaceAll("\\", "/"));
+  assert.ok(files.includes("dist/runtime/core/policy.js"));
+  assert.ok(!files.some(path => /(?:^|\/)(?:opencode|node_modules|mode\.js|roles\.js|session-memory\.js|review-authorization\.js|memory-policy\.js)(?:\/|$)|\.ts$/i.test(path)));
+  for (const path of files.filter(path => /\.(?:m?js)$/.test(path))) {
+    const source = await readFile(join(plugin, path), "utf8");
+    assert.doesNotMatch(source, /vibe_set_session_mode|vibe_task_control|vibe-v2:session-mode|vibe-reviewer/);
+  }
+  const script = join(plugin, "scripts", "vibe.mjs"), input = join(base, "input.json");
+  const env = { ...process.env, CODEX_HOME: join(base, "home"), NODE_OPTIONS: "" };
+  const run = async (group: string, action: string, data: object) => {
+    await writeFile(input, JSON.stringify(data));
+    return JSON.parse(execFileSync(process.execPath, [script, group, action, "--input", input], { cwd: base, env, encoding: "utf8" }));
+  };
+  const version = JSON.parse(execFileSync(process.execPath, [script, "--version"], { cwd: base, env, encoding: "utf8" }));
+  assert.equal(version.version, "0.1.1");
+  const prepared = await run("project", "prepare-init", { workspaceRoot: project });
+  const initialized = await run("project", "apply-init", { workspaceRoot: project, previewToken: prepared.previewToken, userApproved: true });
+  assert.equal(initialized.created.length, 7);
+  let current = await run("task", "start", { workspaceRoot: project, task: { id: "release-smoke", title: "Release smoke", goal: "Check independent JS", policy: "balanced", doneWhen: ["CLI runs"] } });
+  const transition = (event: object) => run("task", "transition", { workspaceRoot: project, taskId: current.task.id, expectedTaskDigest: current.taskDigest, event });
+  current = await transition({ type: "begin_implementation" });
+  current = await transition({ type: "begin_verification", scope: { kind: "files" }, evidence: { paths: ["AGENTS.md"] } });
+  current = await transition({ type: "verification_passed", summary: "Fixture inspected", checks: ["fixture readback"] });
+  assert.equal(current.task.status, "completed");
+  assert.equal((await run("task", "get", { workspaceRoot: project, taskId: current.task.id })).taskDigest, current.taskDigest);
 });

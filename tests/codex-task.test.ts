@@ -36,7 +36,7 @@ test("balanced Task completes after implementation and verification", async (t) 
   const root = await setupProject(t);
   let current = await start(root, "vibe-balanced-20261208");
   current = await transitionTaskCli({ workspaceRoot: root, taskId: current.task.id, expectedTaskDigest: current.taskDigest, event: { type: "begin_implementation" } });
-  current = await transitionTaskCli({ workspaceRoot: root, taskId: current.task.id, expectedTaskDigest: current.taskDigest, event: { type: "begin_verification", scope: { kind: "non_file" } } });
+  current = await transitionTaskCli({ workspaceRoot: root, taskId: current.task.id, expectedTaskDigest: current.taskDigest, event: { type: "begin_verification", scope: { kind: "files" }, evidence: { paths: ["AGENTS.md"] } } });
   await assert.rejects(
     () => transitionTaskCli({ workspaceRoot: root, taskId: current.task.id, expectedTaskDigest: current.taskDigest, event: { type: "verification_passed", status: "failed", summary: "Invalid status", checks: ["bad fixture"] } }),
     /status must be passed or not_applicable/i,
@@ -93,7 +93,7 @@ test("verification_failed, block, resume and not_applicable are preserved", asyn
   const root = await setupProject(t);
   let current = await start(root, "vibe-recovery-20261208");
   current = await transitionTaskCli({ workspaceRoot: root, taskId: current.task.id, expectedTaskDigest: current.taskDigest, event: { type: "begin_implementation" } });
-  current = await transitionTaskCli({ workspaceRoot: root, taskId: current.task.id, expectedTaskDigest: current.taskDigest, event: { type: "begin_verification", scope: { kind: "non_file" } } });
+  current = await transitionTaskCli({ workspaceRoot: root, taskId: current.task.id, expectedTaskDigest: current.taskDigest, event: { type: "begin_verification", scope: { kind: "files" }, evidence: { paths: ["AGENTS.md"] } } });
   current = await transitionTaskCli({
     workspaceRoot: root,
     taskId: current.task.id,
@@ -116,7 +116,7 @@ test("verification_failed, block, resume and not_applicable are preserved", asyn
     event: { type: "resume", nextAction: "Continue after the answer" },
   });
   assert.equal(current.task.status, "active");
-  current = await transitionTaskCli({ workspaceRoot: root, taskId: current.task.id, expectedTaskDigest: current.taskDigest, event: { type: "begin_verification", scope: { kind: "non_file" } } });
+  current = await transitionTaskCli({ workspaceRoot: root, taskId: current.task.id, expectedTaskDigest: current.taskDigest, event: { type: "begin_verification", scope: { kind: "files" }, evidence: { paths: ["AGENTS.md"] } } });
   current = await transitionTaskCli({
     workspaceRoot: root,
     taskId: current.task.id,
@@ -158,7 +158,7 @@ test("a second CLI process can recover the Task by reading it again", async (t) 
 test("orphan temporary files do not overwrite or hide the committed Task", async (t) => {
   const root = await setupProject(t);
   const started = await start(root, "vibe-interrupt-20261208");
-  const orphan = join(root, ".vibe", "tasks", `${started.task.id}.json.tmp-interrupted`);
+  const orphan = join(root, ".vibe", "tasks", `.tmp-interrupted`);
   await writeFile(orphan, "partial bytes", "utf8");
   const fetched = await getTask({ workspaceRoot: root, taskId: started.task.id });
   assert.equal(fetched.task.id, started.task.id);
@@ -220,7 +220,7 @@ test("record_decision persists through the CLI and is rejected in verify", async
   const receipt = await readTaskReceipt(root, current.task.id);
   assert.equal(receipt?.taskDigest, current.taskDigest);
   current = await transitionTaskCli({ workspaceRoot: root, taskId: current.task.id, expectedTaskDigest: current.taskDigest, event: { type: "begin_implementation" } });
-  current = await transitionTaskCli({ workspaceRoot: root, taskId: current.task.id, expectedTaskDigest: current.taskDigest, event: { type: "begin_verification", scope: { kind: "non_file" } } });
+  current = await transitionTaskCli({ workspaceRoot: root, taskId: current.task.id, expectedTaskDigest: current.taskDigest, event: { type: "begin_verification", scope: { kind: "files" }, evidence: { paths: ["AGENTS.md"] } } });
   const beforeInvalidDecision = current.taskDigest;
   await assert.rejects(
     () => transitionTaskCli({

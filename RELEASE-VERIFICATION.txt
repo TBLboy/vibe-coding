@@ -1,0 +1,30 @@
+Vibe Coding Codex 0.1.1 — local release verification
+Environment: Linux, Node v22.16.0, TypeScript 5.9.3, Git 2.47.3, Python 3.13.5, jsonschema 4.26.0
+Native Codex desktop host: NOT RUN.
+
+npm run verify:codex — exit 0
+# tests 41
+# pass 41
+# fail 0
+# skipped 0
+
+npm run typecheck:core — exit 0
+
+npm run verify — final sequential run, exit 0
+# tests 265
+# pass 265
+# fail 0
+# skipped 0
+Ran 10 tests in 0.950s
+OK
+Ran 2 tests in 0.003s
+OK
+Ran 3 tests in 4.711s
+OK
+
+python3 scripts/verify-codex-schema.py — exit 0
+{"ok": true, "draft": "2020-12", "actual_cli_task_snapshots_valid": 32, "schema_invalid_mutations_rejected": 28, "native_codex_host_tested": false}
+
+Workbench test sibling extracted from earlier user-supplied original archive; template bytes equal.
+Independent child IDs in tests are fixtures, not real native child execution.
+Original shared schema and template byte-identical.
