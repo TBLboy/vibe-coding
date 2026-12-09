@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { PROJECT_SKILL_ROOT } from "../../shared/team-contracts/layout.js";
 import { VibeCliError } from "./errors.js";
 import { createJsonFile, exists, fileDigest, isWithin, readJsonFile, replaceJsonFile, sha256 } from "./paths.js";
 export function codexHome() {
@@ -10,7 +11,7 @@ export function memoryRootDigest(memoryRoot) {
 }
 export function taskReceiptPath(memoryRoot, taskId) {
     const path = resolve(codexHome(), "vibe-coding", "task-receipts", memoryRootDigest(memoryRoot), `${taskId}.json`);
-    if ([".vibe", ".opencode/skill"].some(dir => isWithin(resolve(memoryRoot, dir), path)))
+    if ([".vibe", PROJECT_SKILL_ROOT].some(dir => isWithin(resolve(memoryRoot, dir), path)))
         throw new VibeCliError("UNSAFE_PATH", "CODEX_HOME receipt cannot be inside the shared asset tree");
     return path;
 }

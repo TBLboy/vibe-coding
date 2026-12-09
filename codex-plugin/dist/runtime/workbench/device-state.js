@@ -1,0 +1,134 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile, lstat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { acquireOwnerLock, releaseOwnerLock } from "./owner-lock.js";
+import { assertId } from "../../shared/team-contracts/binding.js";
+const TYPE = /^[a-z][a-z0-9-]{0,63}$/u;
+const KEY = /^[A-Za-z0-9_-]{32}$/u;
+export function stateDir(realRoot, env = process.env) {
+    const base = env.OPENCODE_CONFIG_DIR || join(homedir(), '.config', 'opencode');
+    return join(base, 'vibe-worklog', createHash('sha256').update(realRoot).digest('hex').slice(0, 16));
+}
+export function validateDeviceBinding(value) {
+    if (typeof value !== 'object' || value === null || Array.isArray(value))
+        throw new Error('invalid binding');
+    const c = value;
+    assertId(c.workspaceId, 'workspaceId');
+    if (typeof c.workspaceType !== 'string' || !TYPE.test(c.workspaceType))
+        throw new Error('invalid workspaceType');
+    let url;
+    try {
+        url = new URL(String(c.serverUrl));
+    }
+    catch {
+        throw new Error('invalid serverUrl');
+    }
+    if (!['http:', 'https:'].includes(url.protocol) || url.search || url.hash || url.username || url.password)
+        throw new Error('invalid serverUrl');
+    return { workspaceId: c.workspaceId, workspaceType: c.workspaceType, serverUrl: url.origin + (url.pathname.replace(/\/+$/u, '')) };
+}
+async function writePrivate(dir, name, text) {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const tmp = join(dir, '.tmp-' + randomUUID());
+    try {
+        await writeFile(tmp, text, { flag: 'wx', mode: 0o600 });
+        await rename(tmp, join(dir, name));
+    }
+    finally {
+        await rm(tmp, { force: true });
+    }
+}
+async function readJson(dir, name) {
+    try {
+        return JSON.parse(await readFile(join(dir, name), 'utf8'));
+    }
+    catch (error) {
+        if (error.code === 'ENOENT')
+            return null;
+        throw error;
+    }
+}
+export async function loadDeviceBinding(dir) {
+    const raw = await readJson(dir, 'binding.json');
+    return raw === null ? null : validateDeviceBinding(raw);
+}
+export async function saveDeviceBinding(dir, binding) {
+    await writePrivate(dir, 'binding.json', JSON.stringify(validateDeviceBinding(binding)));
+}
+export async function loadKey(dir) {
+    const raw = await readJson(dir, 'credentials.json');
+    if (raw === null)
+        return null;
+    if (typeof raw.key !== 'string' || !KEY.test(raw.key))
+        throw new Error('credentials_invalid');
+    return raw.key;
+}
+export async function saveKey(dir, key) {
+    if (!KEY.test(key))
+        throw new Error('invalid key');
+    await writePrivate(dir, 'credentials.json', JSON.stringify({ key }));
+}
+/** Last sync failure reason already shown to the user (R25: notify once, again only when the reason changes). */
+export async function loadNotified(dir) {
+    const raw = await readJson(dir, 'status.json');
+    return raw && typeof raw.notified === 'string' ? raw.notified : null;
+}
+export async function saveNotified(dir, reason) {
+    await writePrivate(dir, 'status.json', JSON.stringify({ notified: reason }));
+}
+/** Disconnect: drop binding and credentials, keep manifest and conflict store. */
+export async function clearDeviceBinding(dir) {
+    await rm(join(dir, 'binding.json'), { force: true });
+    await rm(join(dir, 'credentials.json'), { force: true });
+}
+export function workspaceStateDir(dir, binding) {
+    const b = validateDeviceBinding(binding);
+    return join(dir, 'workspaces', createHash('sha256').update(JSON.stringify([b.serverUrl, b.workspaceId])).digest('hex'));
+}
+const legacyNames = ['manifest.json', 'conflicts', 'status.json', 'recoveries'];
+async function exists(path) { try {
+    await lstat(path);
+    return true;
+}
+catch (e) {
+    if (e.code === 'ENOENT')
+        return false;
+    throw e;
+} }
+/** Call under the private project lock, before changing binding. Unowned legacy files are retained separately. */
+export async function migrateLegacyState(dir, binding) {
+    const present = [];
+    for (const name of legacyNames)
+        if (await exists(join(dir, name)))
+            present.push(name);
+    if (!present.length)
+        return;
+    const dest = binding ? workspaceStateDir(dir, binding) : join(dir, 'legacy-unowned-' + randomUUID());
+    await mkdir(dest, { recursive: true, mode: 0o700 });
+    for (const name of present) {
+        if (await exists(join(dest, name)))
+            throw new Error('legacy state collision; preserve both copies');
+    }
+    for (const name of present)
+        await rename(join(dir, name), join(dest, name));
+}
+export async function boundStateDir(realRoot) {
+    const dir = stateDir(realRoot), binding = await loadDeviceBinding(dir);
+    if (!binding)
+        throw new Error('not_bound');
+    return workspaceStateDir(dir, binding);
+}
+/** Serialize state-changing operations across both hosts; recover confirmed dead owners. */
+export async function withStateLock(dir, work) {
+    const file = join(dir, 'operation.lock');
+    const owner = await acquireOwnerLock(file);
+    if (!owner)
+        throw new Error('sync busy');
+    try {
+        return await work();
+    }
+    finally {
+        await releaseOwnerLock(file, owner.token);
+    }
+}

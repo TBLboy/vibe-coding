@@ -1,7 +1,7 @@
 {
   "name": "vibe-coding",
-  "version": "0.1.1",
-  "description": "Vibe Coding engineering workflow for Codex, built on the existing runtime core and .vibe project memory.",
+  "version": "0.2.2",
+  "description": "Vibe Coding engineering workflow for Codex with shared .vibe memory and Workbench automatic sync.",
   "author": {
     "name": "Vibe Coding"
   },
@@ -10,7 +10,7 @@
   "interface": {
     "displayName": "Vibe Coding",
     "shortDescription": "Business-first engineering workflow for Codex",
-    "longDescription": "A minimal routing Skill and thin deterministic CLI for Vibe Coding projects. Reuses the existing .vibe memory, Task state machine, evidence, and strict native Codex reviewer flow.",
+    "longDescription": "A single routing Skill with on-demand domain Skills, a deterministic CLI, and official Hooks for shared Workbench automatic sync. Reuses the existing .vibe memory, Task state machine, evidence, and strict native Codex reviewer flow.",
     "developerName": "Vibe Coding",
     "category": "Developer Tools",
     "capabilities": [
@@ -22,5 +22,6 @@
       "Review this strict task with a fresh Codex reviewer.",
       "Inspect this project's Vibe Coding task state."
     ]
-  }
+  },
+  "hooks": "./hooks/hooks.json"
 }

@@ -1,30 +1,10 @@
-Vibe Coding Codex 0.1.1 — local release verification
-Environment: Linux, Node v22.16.0, TypeScript 5.9.3, Git 2.47.3, Python 3.13.5, jsonschema 4.26.0
-Native Codex desktop host: NOT RUN.
-
-npm run verify:codex — exit 0
-# tests 41
-# pass 41
-# fail 0
-# skipped 0
-
-npm run typecheck:core — exit 0
-
-npm run verify — final sequential run, exit 0
-# tests 265
-# pass 265
-# fail 0
-# skipped 0
-Ran 10 tests in 0.950s
-OK
-Ran 2 tests in 0.003s
-OK
-Ran 3 tests in 4.711s
-OK
-
-python3 scripts/verify-codex-schema.py — exit 0
-{"ok": true, "draft": "2020-12", "actual_cli_task_snapshots_valid": 32, "schema_invalid_mutations_rejected": 28, "native_codex_host_tested": false}
-
-Workbench test sibling extracted from earlier user-supplied original archive; template bytes equal.
-Independent child IDs in tests are fixtures, not real native child execution.
-Original shared schema and template byte-identical.
+Vibe Coding Codex 0.2.2 — current release verification
+Linux Node 22.16.0 Git 2.47.3 Python 3.13.5 TypeScript 5.8.3 @types/node 25.1.0 (offline toolchain; exact locked toolchain NOT RUN).
+Build: exit 0; compiled CLI version 0.2.2.
+Plugin npm run verify: 285/285 Node, 10/10 installer, 5/5 evaluation-tool tests, exit 0.
+Core and Codex typechecks: exit 0.
+Workbench npm run verify: 92/92, typecheck, exit 0.
+Schema verifier: 32 valid actual CLI snapshots, 28 invalid mutations rejected, exit 0.
+Final Skill description targeted regression: 10/10, exit 0.
+Native desktop Codex/OpenCode, Tencent production, L3/L4 model evaluation: NOT RUN.
+See CHANGELOG-CODEX-0.2.2.md for evidence boundaries.

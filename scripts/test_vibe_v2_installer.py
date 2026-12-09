@@ -163,6 +163,8 @@ class InstallerTests(unittest.TestCase):
             (source / "shared" / "team-contracts").mkdir(parents=True)
             (source / "runtime" / "core").mkdir(parents=True)
             (source / "runtime" / "core" / "mode.ts").write_text("export {};\n", encoding="utf-8")
+            (source / "runtime" / "workbench").mkdir(parents=True)
+            (source / "runtime" / "workbench" / "binding.ts").write_text("export {};\n", encoding="utf-8")
             plugin = source / "runtime" / "opencode" / "plugins" / "vibe-v2"
             plugin.mkdir(parents=True)
             (plugin / "index.ts").write_text("export {};\n", encoding="utf-8")
@@ -214,6 +216,8 @@ class InstallerTests(unittest.TestCase):
             (source / "shared" / "team-contracts").mkdir(parents=True)
             (source / "runtime" / "core").mkdir(parents=True)
             (source / "runtime" / "core" / "mode.ts").write_text("export {};\n", encoding="utf-8")
+            (source / "runtime" / "workbench").mkdir(parents=True)
+            (source / "runtime" / "workbench" / "binding.ts").write_text("export {};\n", encoding="utf-8")
             plugin = source / "runtime" / "opencode" / "plugins" / "vibe-v2"
             plugin.mkdir(parents=True)
             (plugin / "index.ts").write_text("export {};\n", encoding="utf-8")

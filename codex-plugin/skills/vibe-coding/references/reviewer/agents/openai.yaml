@@ -1,0 +1,5 @@
+interface:
+  display_name: "Reviewer"
+  short_description: "Independent strict-review contract"
+policy:
+  allow_implicit_invocation: false

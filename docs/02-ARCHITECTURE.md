@@ -16,7 +16,7 @@ An optional durable work unit created only when persistence/recovery is useful, 
 
 ### Project Memory
 
-A small set of human-readable project facts: project `AGENTS.md`, requirements, docs, indexed lessons, `.vibe/sessions/<session-id>/current-session.md`, `.vibe/progress.md`, task files when needed, optional durable plans under `.vibe/docs/plans/`, and project Skills under `.opencode/skill/`. It is not a transcript. Agent-owned selective retrieval and knowledge maintenance follow `05-MEMORY-CONTRACT.md`; Runtime injects identifiers and paths plus the bounded current-role Session Working Memory, never all project knowledge.
+A small set of human-readable project facts: project `AGENTS.md`, requirements, docs, indexed lessons, `.vibe/sessions/<session-id>/current-session.md`, `.vibe/progress.md`, task files when needed, optional durable plans under `.vibe/docs/plans/`, and project Skills under `.agents/skills/`. It is not a transcript. Agent-owned selective retrieval and knowledge maintenance follow `05-MEMORY-CONTRACT.md`; Runtime injects identifiers and paths plus the bounded current-role Session Working Memory, never all project knowledge.
 
 ## 2. Agent and Runtime boundaries
 

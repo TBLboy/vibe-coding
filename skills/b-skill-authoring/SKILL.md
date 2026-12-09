@@ -70,7 +70,7 @@ Frontmatter: `name`, trigger-focused `description`, `license`, `compatibility`, 
 
 ## Project-scoped skills
 
-When the user asks for a capability that belongs to one project only, create it under `<project>/.opencode/skill/<id>/SKILL.md` instead of the managed pack. The host registers it only for Sessions opened in that working directory, so it cannot leak into other projects, and it syncs with the workspace through the workspace's `.opencode/skill/` path.
+When the user asks for a capability that belongs to one project only, create it under `<project>/.agents/skills/<id>/SKILL.md` instead of the managed pack. This is the host-neutral Workbench public sync path shared by Codex and OpenCode; do not use `.opencode/skill/`, `.codex/skills/`, or a dual-directory alias.
 
 - Choose project scope only when the capability depends on this project's conventions, data or tooling; otherwise extend the managed pack.
 - Never reuse a managed Skill ID. Check `${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/skills/<id>` before creating; if it exists, pick another name so a project copy cannot shadow framework capability.

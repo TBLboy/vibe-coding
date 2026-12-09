@@ -8,6 +8,8 @@
     "outDir": "codex-plugin/dist"
   },
   "include": [
-    "runtime/codex/cli.ts"
+    "runtime/codex/cli.ts",
+    "runtime/codex/workbench/daemon.ts",
+    "runtime/codex/workbench/hooks.ts"
   ]
 }

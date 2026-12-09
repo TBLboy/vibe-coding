@@ -16,9 +16,9 @@ test("Codex package manifests, Skill routing and version stay consistent", async
   assert.equal(marketplace.plugins[0].name, "vibe-coding");
   assert.equal(marketplace.plugins[0].source.path, "./codex-plugin");
   assert.equal(manifest.name, "vibe-coding");
-  assert.equal(manifest.version, "0.1.1");
+  assert.equal(manifest.version, "0.2.2");
   assert.match(skill, /^---\r?\nname: vibe-coding/m);
-  assert.match(cli, /const VERSION = "0\.1\.1"/);
+  assert.match(cli, /const VERSION = "0\.2\.2"/);
   assert.ok(!skill.includes(".vibe/v3/"));
   assert.ok(!skill.includes("operationId"));
   assert.ok(!cli.includes("operationId"));
@@ -26,16 +26,18 @@ test("Codex package manifests, Skill routing and version stay consistent", async
   assert.match(skill, /<plugin-root>\/scripts\/vibe\.mjs/);
 });
 
-test("Codex package has one route Skill and on-demand references only", async () => {
+test("Codex package has one route Skill and domain Skills only", async () => {
   const skill = await readFile(join(root, "codex-plugin", "skills", "vibe-coding", "SKILL.md"), "utf8");
-  assert.match(skill, /Read only the reference documents needed/);
-  assert.match(skill, /Never preload every reference/);
+  assert.match(skill, /Read only one primary domain entry/);
+  assert.match(skill, /Do not preload every domain/);
+  assert.match(skill, /allow_implicit_invocation: false/);
   assert.match(skill, /Native First/);
+  assert.ok(skill.includes("references/workspace-connect/SKILL.md"));
   assert.ok(!skill.includes("preload all methods"));
 });
 
 test("Reviewer prompt requires task and evidence digest binding", async () => {
-  const prompt = await readFile(join(root, "codex-plugin", "skills", "vibe-coding", "references", "reviewer-prompt.md"), "utf8");
+  const prompt = await readFile(join(root, "codex-plugin", "skills", "vibe-coding", "references", "reviewer", "references", "reviewer-contract.md"), "utf8");
   assert.match(prompt, /reviewedTaskDigest/);
   assert.match(prompt, /reviewedEvidenceDigest/);
   assert.match(prompt, /Do not edit files/);
@@ -54,7 +56,17 @@ test("compiled installation is self-contained and excludes host-specific source"
   await mkdir(project);
   const files = (await readdir(plugin, { recursive: true })).map(path => path.replaceAll("\\", "/"));
   assert.ok(files.includes("dist/runtime/core/policy.js"));
+  assert.ok(files.includes("dist/runtime/codex/workbench/hooks.js"));
+  assert.ok(files.includes("dist/runtime/codex/workbench/daemon.js"));
+  assert.ok(files.includes("dist/runtime/workbench/mirror.js"));
+  assert.ok(files.includes("hooks/hooks.json"));
   assert.ok(!files.some(path => /(?:^|\/)(?:opencode|node_modules|mode\.js|roles\.js|session-memory\.js|review-authorization\.js|memory-policy\.js)(?:\/|$)|\.ts$/i.test(path)));
+  const compiledLayout = await readFile(join(plugin, "dist", "shared", "team-contracts", "layout.js"), "utf8");
+  const compiledScan = await readFile(join(plugin, "dist", "runtime", "workbench", "scan.js"), "utf8");
+  assert.match(compiledLayout, /PROJECT_SKILL_ROOT = "\.agents\/skills"/);
+  assert.doesNotMatch(compiledLayout, /\.opencode\/skill/);
+  assert.match(compiledScan, /PROJECT_SKILL_ROOT/);
+  assert.doesNotMatch(compiledScan, /\.opencode\/skill/);
   for (const path of files.filter(path => /\.(?:m?js)$/.test(path))) {
     const source = await readFile(join(plugin, path), "utf8");
     assert.doesNotMatch(source, /vibe_set_session_mode|vibe_task_control|vibe-v2:session-mode|vibe-reviewer/);
@@ -66,7 +78,7 @@ test("compiled installation is self-contained and excludes host-specific source"
     return JSON.parse(execFileSync(process.execPath, [script, group, action, "--input", input], { cwd: base, env, encoding: "utf8" }));
   };
   const version = JSON.parse(execFileSync(process.execPath, [script, "--version"], { cwd: base, env, encoding: "utf8" }));
-  assert.equal(version.version, "0.1.1");
+  assert.equal(version.version, "0.2.2");
   const prepared = await run("project", "prepare-init", { workspaceRoot: project });
   const initialized = await run("project", "apply-init", { workspaceRoot: project, previewToken: prepared.previewToken, userApproved: true });
   assert.equal(initialized.created.length, 7);
@@ -77,4 +89,7 @@ test("compiled installation is self-contained and excludes host-specific source"
   current = await transition({ type: "verification_passed", summary: "Fixture inspected", checks: ["fixture readback"] });
   assert.equal(current.task.status, "completed");
   assert.equal((await run("task", "get", { workspaceRoot: project, taskId: current.task.id })).taskDigest, current.taskDigest);
+  const status = await run("workbench", "status", { workspaceRoot: project });
+  assert.equal(status.ok, true);
+  assert.equal(status.bound, false);
 });

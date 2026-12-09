@@ -35,6 +35,7 @@ MANAGED_AGENTS = {
 }
 COPY_ROOTS = (
     (Path("runtime/core"), Path("runtime/core")),
+    (Path("runtime/workbench"), Path("runtime/workbench")),
     (Path("shared/team-contracts"), Path("shared/team-contracts")),
     (Path("runtime/opencode/plugins/vibe-v2"), Path("runtime/opencode/plugins/vibe-v2")),
     (Path("skills"), Path("skills")),

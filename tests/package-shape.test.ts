@@ -121,7 +121,8 @@ test("Skill authoring preserves domain value, progressive disclosure and V2 inte
   assert.match(authoring, /docs\/05-MEMORY-CONTRACT\.md/);
   assert.match(authoring, /`lessons\/`, and `docs\/`/);
   assert.match(authoring, /## Project-scoped skills/);
-  assert.match(authoring, /\.opencode\/skill\/<id>\/SKILL\.md/);
+  assert.match(authoring, /\.agents\/skills\/<id>\/SKILL\.md/);
+  assert.doesNotMatch(authoring, /create it under `<project>\/\.opencode\/skill/);
   assert.match(authoring, /cannot shadow framework capability/);
   assert.match(authoring, /the Agent alone, the previous Skill/);
   assert.match(authoring, /Do not claim better model behavior from structural tests alone/);

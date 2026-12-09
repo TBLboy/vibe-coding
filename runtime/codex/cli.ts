@@ -2,15 +2,16 @@ import { readFile } from "node:fs/promises";
 import { VibeCliError, errorMessage } from "./errors.ts";
 import { applyProjectInit, inspectProject, prepareProjectInit } from "./project.ts";
 import { applyReview, getTask, startTask, transitionTaskCli } from "./task.ts";
+import { workbenchHelp, workbenchOperation } from "./workbench/api.ts";
 
-const VERSION = "0.1.1";
+const VERSION = "0.2.2";
 
 function parseArgs(argv: string[]) {
   if (argv.includes("--version") || argv.includes("-v")) return { versionOnly: true } as const;
   const group = argv[0];
   const action = argv[1];
   if (!group || !action || group.startsWith("-") || action.startsWith("-")) {
-    throw new VibeCliError("INVALID_INPUT", "Usage: vibe.mjs <project|task> <command> --input <json-file>");
+    throw new VibeCliError("INVALID_INPUT", "Usage: vibe.mjs <project|task|workbench> <command> --input <json-file>");
   }
   const inputIndex = argv.indexOf("--input");
   if (inputIndex < 0 || !argv[inputIndex + 1]) {
@@ -36,6 +37,10 @@ function success(command: string, data: object = {}) {
 export async function main(argv: string[]): Promise<number> {
   let command = "unknown";
   try {
+    if (argv.includes("--help") || argv.includes("-h")) {
+      process.stdout.write(`${workbenchHelp()}\n`);
+      return 0;
+    }
     const parsed = parseArgs(argv);
     if (parsed.versionOnly) {
       process.stdout.write(`${JSON.stringify({ ok: true, command: "version", version: VERSION })}\n`);
@@ -81,6 +86,16 @@ export async function main(argv: string[]): Promise<number> {
       }
       case "task.apply-review": {
         const result = await applyReview(input as never);
+        process.stdout.write(`${JSON.stringify(success(command, result))}\n`);
+        return 0;
+      }
+      case "workbench.connect":
+      case "workbench.status":
+      case "workbench.sync":
+      case "workbench.conflicts":
+      case "workbench.resolve":
+      case "workbench.disconnect": {
+        const result = await workbenchOperation(command.slice("workbench.".length), input);
         process.stdout.write(`${JSON.stringify(success(command, result))}\n`);
         return 0;
       }

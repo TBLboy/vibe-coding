@@ -8,7 +8,7 @@ import { startTask, getTask, transitionTaskCli } from "../runtime/codex/task.ts"
 import { createTextFile, jsonText } from "../runtime/codex/paths.ts";
 import { createTask } from "../runtime/core/task-machine.ts";
 import { validateTaskRecord, validateTaskRecordForWrite } from "../runtime/core/task-record.ts";
-import { scanSyncFiles } from "../runtime/opencode/plugins/vibe-v2/team/scan.ts";
+import { scanSyncFiles } from "../runtime/workbench/scan.ts";
 
 async function fixture(t: TestContext) {
   const base = await mkdtemp(join(tmpdir(), "vibe-release-regression-"));
@@ -83,7 +83,7 @@ test("pure non-file verification requires declared structured checks and persist
   assert.deepEqual(validateTaskRecordForWrite(current.task), []);
 });
 
-test("shared scanner ignores the actual temporary-file convention; private receipt stays outside shared assets", async t => {
+test("shared scanner ignores the actual temporary-file convention; private receipt stays outside both shared asset roots", async t => {
   const { root } = await fixture(t);
   const current = await start(root, "sync-safe");
   await writeFile(join(root, ".vibe", "tasks", ".tmp-interrupted"), "partial fixture");
@@ -93,6 +93,13 @@ test("shared scanner ignores the actual temporary-file convention; private recei
   process.env.CODEX_HOME = join(root, ".vibe", "private");
   await assert.rejects(() => start(root, "private"), /shared asset tree/);
   assert.ok(!(await readdir(join(root, ".vibe"))).includes("private"));
+  process.env.CODEX_HOME = join(root, ".agents", "skills", "private");
+  await assert.rejects(() => start(root, "private-skill"), /shared asset tree/);
+  const skillEntries = await readdir(join(root, ".agents", "skills")).catch(error => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  });
+  assert.ok(!(skillEntries as string[]).includes("private"));
 });
 
 test("create-only publication refuses a racing creator without overwriting either winner", async t => {

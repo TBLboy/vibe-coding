@@ -1,0 +1,229 @@
+import { realpath, stat } from "node:fs/promises";
+import { VibeCliError, errorMessage } from "../errors.js";
+import { clearDeviceBinding, loadDeviceBinding, migrateLegacyState, stateDir, withStateLock } from "../../workbench/device-state.js";
+import { loadBinding, connectWorkspace } from "../../workbench/binding.js";
+import { TeamMirror } from "../../workbench/mirror.js";
+import { TeamError } from "../../workbench/client.js";
+import { listConflicts } from "../../workbench/conflicts.js";
+import { boundStateDir } from "../../workbench/device-state.js";
+import { daemonStatus, startDaemon, stopDaemon } from "./control.js";
+import { beginDisconnect, clearDisconnect, endDisconnect, resolveProjectRoot } from "./paths.js";
+import { readLastResult, writeLastResult } from "./status.js";
+const RESOLUTIONS = ["keep_remote", "keep_local", "merged", "accept_delete", "keep_modified"];
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+async function canonicalRoot(value) {
+    if (typeof value !== "string" || !value.trim())
+        throw new VibeCliError("INVALID_INPUT", "workspaceRoot is required");
+    let root;
+    try {
+        root = await realpath(value);
+        if (!(await stat(root)).isDirectory())
+            throw new Error("not directory");
+    }
+    catch {
+        throw new VibeCliError("PROJECT_NOT_FOUND", "workspaceRoot does not exist");
+    }
+    const memoryRoot = await resolveProjectRoot(root, true);
+    if (memoryRoot)
+        return memoryRoot;
+    return root;
+}
+function asSummary(value) {
+    return {
+        ok: value.ok,
+        cursor: value.cursor,
+        warnings: value.warnings,
+        lastError: value.lastError,
+        lastSyncAt: value.lastSyncAt,
+        pending: value.pending,
+        conflicts: value.conflicts,
+        halted: value.halted,
+    };
+}
+async function mapResult(root, trigger, result) {
+    const summary = asSummary(result);
+    await writeLastResult(root, trigger, summary);
+    return summary;
+}
+async function retryStateLock(dir, work) {
+    let last;
+    for (let attempt = 0; attempt < 30; attempt++) {
+        try {
+            return await withStateLock(dir, work);
+        }
+        catch (error) {
+            last = error;
+            if (!(error instanceof Error) || !/sync busy/iu.test(error.message))
+                throw error;
+            await sleep(100);
+        }
+    }
+    throw last instanceof Error ? last : new Error("sync busy");
+}
+function conflictSummary(value) {
+    return value.map(({ path, kind, createdAt }) => ({ path, kind, createdAt }));
+}
+async function statusOperation(workspaceRoot) {
+    const root = await canonicalRoot(workspaceRoot);
+    const binding = await loadBinding(root);
+    if (!binding)
+        return { bound: false, root, daemon: await daemonStatus(root) };
+    const mirror = new TeamMirror(root);
+    let inspected = null;
+    let busy = false;
+    try {
+        inspected = await mirror.inspect();
+    }
+    catch (error) {
+        if (error instanceof Error && /sync busy/iu.test(error.message))
+            busy = true;
+        else
+            throw error;
+    }
+    const last = await readLastResult(root);
+    let conflicts = [];
+    try {
+        conflicts = conflictSummary(await listConflicts(await boundStateDir(root)));
+    }
+    catch { /* state is best-effort read-only */ }
+    return {
+        bound: true,
+        root,
+        workspaceId: binding.workspaceId,
+        workspaceType: binding.workspaceType,
+        serverUrl: binding.serverUrl,
+        busy,
+        ...(inspected ?? {}),
+        lastResult: last,
+        conflictList: conflicts,
+        daemon: await daemonStatus(root),
+    };
+}
+function assertSecureServerUrl(value) {
+    let url;
+    try {
+        url = new URL(value);
+    }
+    catch {
+        throw new VibeCliError("INVALID_INPUT", "serverUrl is invalid");
+    }
+    if (!["http:", "https:"].includes(url.protocol))
+        throw new VibeCliError("INVALID_INPUT", "serverUrl must use HTTP or HTTPS");
+    if (url.protocol === "http:" && !["127.0.0.1", "localhost", "::1", "[::1]"].includes(url.hostname)) {
+        throw new VibeCliError("INSECURE_URL", "Public Workbench connections require verified HTTPS");
+    }
+}
+async function connectOperation(input) {
+    const root = await canonicalRoot(input.workspaceRoot);
+    const existing = await loadBinding(root);
+    const serverUrl = typeof input.serverUrl === "string"
+        ? input.serverUrl
+        : existing?.serverUrl ?? process.env.WORKBENCH_URL;
+    const key = typeof input.key === "string" ? input.key : process.env.WORKBENCH_KEY;
+    if (!serverUrl)
+        throw new VibeCliError("CONNECT_REQUIRES_URL", "A Workbench serverUrl is required for the first connection");
+    assertSecureServerUrl(serverUrl);
+    if (!key)
+        throw new VibeCliError("CONNECT_REQUIRES_KEY", "A Workbench Key is required");
+    let result;
+    try {
+        result = await connectWorkspace(root, { serverUrl, key });
+    }
+    catch (error) {
+        throw mapTeamError(error);
+    }
+    if (result.status === "bound_to_other")
+        return result;
+    const mirror = new TeamMirror(root, { budgetMs: 10_000 });
+    const sync = await mapResult(root, "connect", await mirror.sync(true, undefined, 10_000));
+    // A stale disconnect marker must not block a new explicit connection.
+    await clearDisconnect(root);
+    await startDaemon(root);
+    return { ...result, sync };
+}
+async function syncOperation(input) {
+    const root = await canonicalRoot(input.workspaceRoot);
+    if (!await loadBinding(root))
+        throw new VibeCliError("NOT_BOUND", "This project is not bound to a Workbench workspace", 3);
+    const result = await new TeamMirror(root, { budgetMs: 10_000 }).sync(true, undefined, 10_000);
+    return { root, sync: await mapResult(root, "manual", result) };
+}
+async function conflictsOperation(input) {
+    const root = await canonicalRoot(input.workspaceRoot);
+    if (!await loadBinding(root))
+        throw new VibeCliError("NOT_BOUND", "This project is not bound to a Workbench workspace", 3);
+    const state = await boundStateDir(root);
+    return { root, conflicts: conflictSummary(await listConflicts(state)) };
+}
+async function resolveOperation(input) {
+    const root = await canonicalRoot(input.workspaceRoot);
+    if (!await loadBinding(root))
+        throw new VibeCliError("NOT_BOUND", "This project is not bound to a Workbench workspace", 3);
+    if (typeof input.path !== "string" || !input.path.trim())
+        throw new VibeCliError("INVALID_INPUT", "path is required");
+    if (!RESOLUTIONS.includes(input.resolution))
+        throw new VibeCliError("INVALID_INPUT", `resolution must be one of ${RESOLUTIONS.join(", ")}`);
+    if (input.resolution === "merged" && typeof input.content !== "string")
+        throw new VibeCliError("INVALID_INPUT", "merged resolution requires content");
+    const result = await new TeamMirror(root, { budgetMs: 5_000 }).resolveConflict(input.path, input.resolution, typeof input.content === "string" ? input.content : undefined);
+    return { root, result };
+}
+async function disconnectOperation(input) {
+    const root = await canonicalRoot(input.workspaceRoot);
+    const dir = stateDir(root);
+    // The marker closes the restart window between stopping the daemon and
+    // clearing credentials: startDaemon and the daemon loop both fail closed.
+    const marker = await beginDisconnect(root);
+    let stopped = false;
+    let revoked = false;
+    try {
+        stopped = await stopDaemon(root, { timeoutMs: 8_000, killTimeoutMs: 2_000, waitForStartMs: 500 });
+        await retryStateLock(dir, async () => {
+            await migrateLegacyState(dir, await loadDeviceBinding(dir));
+            await clearDeviceBinding(dir);
+        });
+        revoked = true;
+        if (!stopped) {
+            throw new VibeCliError("DISCONNECT_INCOMPLETE", "Workbench credentials were cleared, but the sync daemon did not stop", 2);
+        }
+        return { root, bound: false, status: "disconnected" };
+    }
+    finally {
+        if (stopped && revoked)
+            await endDisconnect(root, marker);
+    }
+}
+function mapTeamError(error) {
+    if (error instanceof VibeCliError)
+        return error;
+    if (error instanceof TeamError) {
+        return new VibeCliError(error.code, error.code, error.status === 401 || error.status === 403 ? 3 : 2);
+    }
+    return new VibeCliError("WORKBENCH_FAILED", errorMessage(error), 2);
+}
+export async function workbenchOperation(action, input) {
+    try {
+        switch (action) {
+            case "connect": return await connectOperation(input);
+            case "status": return await statusOperation(input.workspaceRoot);
+            case "sync": return await syncOperation(input);
+            case "conflicts": return await conflictsOperation(input);
+            case "resolve": return await resolveOperation(input);
+            case "disconnect": return await disconnectOperation(input);
+            default: throw new VibeCliError("INVALID_INPUT", `Unsupported Workbench operation: ${action}`);
+        }
+    }
+    catch (error) {
+        throw mapTeamError(error);
+    }
+}
+export function workbenchHelp() {
+    return [
+        "Workbench operations: connect, status, sync, conflicts, resolve, disconnect",
+        "Usage: vibe.mjs workbench <operation> --input <json-file>",
+        "Environment: WORKBENCH_URL, WORKBENCH_KEY, VIBE_WORKBENCH_SYNC_INTERVAL_MS,",
+        "VIBE_WORKBENCH_DEBOUNCE_MS, VIBE_WORKBENCH_PROMPT_SYNC_BUDGET_MS,",
+        "VIBE_WORKBENCH_DISABLE_DAEMON=1 (diagnostics), VIBE_WORKBENCH_CODEX_BIN (default codex).",
+        "Never place a Key in .vibe/, a Task, source, logs, or terminal output.",
+    ].join("\n");
+}

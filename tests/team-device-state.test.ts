@@ -55,3 +55,49 @@ test('refinement: bound legacy migration, identities separated, unowned data ret
  const backup=(await readdir(dir)).find(x=>x.startsWith('legacy-unowned-'))!;assert.equal(await readFile(join(dir,backup,'manifest.json'),'utf8'),'unknown');
  await withStateLock(dir,async()=>{await assert.rejects(withStateLock(dir,async()=>{}),/sync busy/);});
 });
+
+
+test('shared operation lock recovers after a real process crash and remains exclusive', { timeout: 15000 }, async t => {
+  const { spawn } = await import('node:child_process');
+  const { once } = await import('node:events');
+  const { withStateLock } = await import('../runtime/workbench/device-state.ts');
+  const { readOwner, releaseOwnerLock } = await import('../runtime/workbench/owner-lock.ts');
+  const { writeFile, readFile } = await import('node:fs/promises');
+  const dir = await mkdtemp(join(tmpdir(), 'operation-crash-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const url = new URL('../runtime/workbench/device-state.ts', import.meta.url).href;
+  const script = `import { withStateLock } from ${JSON.stringify(url)}; await withStateLock(process.argv[1], async()=>{console.log('locked');setInterval(()=>{},1000);await new Promise(()=>{});});`;
+  const child = spawn(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', script, dir], {stdio:['ignore','pipe','pipe']});
+  const exited = once(child, 'exit');
+  t.after(() => { if(child.exitCode===null && child.signalCode===null) child.kill('SIGKILL'); });
+  await new Promise<void>((resolve,reject)=>{child.stdout.once('data',()=>resolve());child.once('exit',()=>reject(new Error('child exited before acquiring lock')));});
+  const old = await readOwner(join(dir,'operation.lock'));
+  assert.equal(old?.pid,child.pid);
+  await assert.rejects(withStateLock(dir,async()=>{}),/sync busy/);
+  child.kill('SIGKILL'); await exited;
+  await withStateLock(dir, async()=>{
+    const fresh = await readOwner(join(dir,'operation.lock'));
+    assert.ok(fresh && fresh.token!==old?.token);
+    assert.equal(await releaseOwnerLock(join(dir,'operation.lock'),old!.token),false);
+    await assert.rejects(withStateLock(dir,async()=>{}),/sync busy/);
+  });
+  await writeFile(join(dir,'operation.lock'),JSON.stringify({pid:child.pid,at:0}));
+  await withStateLock(dir,async()=>{});
+  await writeFile(join(dir,'operation.lock'),'');
+  await assert.rejects(withStateLock(dir,async()=>{}),/sync busy/);
+  assert.equal(await readFile(join(dir,'operation.lock'),'utf8'),'');
+});
+
+test('stale-generation contenders cannot remove a newly acquired owner', async t=>{
+  const { acquireOwnerLock, releaseOwnerLock, readOwner }=await import('../runtime/workbench/owner-lock.ts');
+  const {mkdir,writeFile}=await import('node:fs/promises');
+  const dir=await mkdtemp(join(tmpdir(),'owner-race-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const path=join(dir,'lock');await mkdir(path);await writeFile(join(path,'dead-owner'),JSON.stringify({pid:99999999,token:'dead-owner',startedAt:0,pidStartedAt:null}));
+  const results=await Promise.all(Array.from({length:24},()=>acquireOwnerLock(path)));
+  const winners=results.filter(x=>x!==null);
+  assert.equal(winners.length,1);
+  assert.equal((await readOwner(path))?.token,winners[0]!.token);
+  assert.equal(await releaseOwnerLock(path,'dead-owner'),false);
+  await releaseOwnerLock(path,winners[0]!.token);
+  assert.equal(await readOwner(path),null);
+});

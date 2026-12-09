@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+export const PROJECT_SKILL_ROOT = ".agents/skills";
 const MAX_PATH_BYTES = 1024;
 const MAX_SEGMENT_BYTES = 255;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/u;
@@ -30,7 +31,7 @@ export function validateServerPath(path) {
     }
     return { ok: true, path };
 }
-/** Synced paths: AGENTS.md, anything under .vibe/ except device-private .vibe/.sync/, or anything under the project skill directory .opencode/skill/. */
+/** Synced paths: AGENTS.md, anything under .vibe/ except device-private .vibe/.sync/, or anything under the project skill directory .agents/skills/. */
 export function validateSyncPath(path) {
     const base = validateServerPath(path);
     if (!base.ok)
@@ -38,8 +39,8 @@ export function validateSyncPath(path) {
     const p = base.path;
     if (p === "AGENTS.md")
         return base;
-    if (!p.startsWith(".vibe/") && !p.startsWith(".opencode/skill/"))
-        return { ok: false, reason: "path must be AGENTS.md, under .vibe/ or under .opencode/skill/" };
+    if (!p.startsWith(".vibe/") && !p.startsWith(`${PROJECT_SKILL_ROOT}/`))
+        return { ok: false, reason: "path must be AGENTS.md, under .vibe/ or under .agents/skills/" };
     if (p.toLowerCase() === ".vibe/.sync" || p.toLowerCase().startsWith(".vibe/.sync/"))
         return { ok: false, reason: "path is device-private" };
     for (const segment of p.split('/')) {

@@ -63,6 +63,32 @@ test('two devices converge through a real Workbench: sync, conflict, delete', { 
       remove: (rel: string) => rm(file(rel)),
     };
   };
+  // Fresh Codex project (no local template) binds through the bundled CLI,
+  // downloads the authoritative remote template, and shares its real binding.
+  const fresh=join(base,'fresh-codex');await mkdir(fresh);
+  const { dispatchHook } = await import('../runtime/codex/workbench/hooks.ts');
+  const { listSessions, processStartToken, processCommand } = await import('../runtime/codex/workbench/control.ts');
+  const { runDaemon } = await import('../runtime/codex/workbench/daemon.ts');
+  const { execFileSync } = await import('node:child_process');
+  const env={...process.env,VIBE_WORKBENCH_DISABLE_DAEMON:'1'};
+  const host={pid:process.pid,startedAt:processStartToken(process.pid),command:processCommand(process.pid),verified:true};
+  await dispatchHook({hook_event_name:'SessionStart',session_id:'fresh-codex',cwd:fresh},{host,env,manageDaemon:false});
+  assert.equal((await listSessions(await realpath(fresh),env)).length,1);
+  assert.equal(existsSync(join(fresh,'.vibe')),false);
+  const input=join(base,'fresh-input.json');await writeFile(input,JSON.stringify({workspaceRoot:fresh,serverUrl,key}),{mode:0o600});
+  const cli=resolve(import.meta.dirname,'../codex-plugin/scripts/vibe.mjs');
+  const bound=JSON.parse(execFileSync(process.execPath,[cli,'workbench','connect','--input',input],{env,encoding:'utf8'}));
+  assert.equal(bound.ok,true);assert.equal(bound.sync.ok,true);
+  assert.match(await readFile(join(fresh,'AGENTS.md'),'utf8'),/VIBE-PROJECT-GENERAL/);
+  assert.ok(existsSync(join(fresh,'.vibe','progress.md')));
+  await mkdir(join(fresh,'.vibe','docs'),{recursive:true});
+  // Real shared client + daemon loop with injected host permission.
+  await writeFile(join(fresh,'.vibe','docs','fresh-auto.md'),'automatic fresh bind\n');
+  await runDaemon({root:fresh,env,isPluginEnabled:async()=>true,intervalMs:10,maxTicks:1});
+  const observer=await mk('fresh-observer');
+  assert.equal((await observer.mirror.sync(true)).ok,true);
+  assert.equal(await observer.read('.vibe/docs/fresh-auto.md'),'automatic fresh bind\n');
+
   const A = await mk('a'), B = await mk('b');
 
   const a1 = await A.mirror.sync(true);
@@ -111,6 +137,26 @@ test('two devices converge through a real Workbench: sync, conflict, delete', { 
   assert.equal((await A.mirror.sync(true)).ok, true);
   assert.equal((await B.mirror.sync(true)).ok, true);
   assert.equal(await B.read('.vibe/docs/x.md'), 'from A');
+
+  // The sibling worktree may still be the previous server revision. Verify the
+  // new public Skill root whenever that server advertises it; an explicitly
+  // selected server must be current rather than silently skipping this check.
+  const serverLayout = await readFile(resolve(SERVER, '..', '..', 'shared', 'team-contracts', 'layout.ts'), 'utf8');
+  const supportsAgentSkills = serverLayout.includes('PROJECT_SKILL_ROOT = ".agents/skills"');
+  if (!supportsAgentSkills && process.env.VIBE_WORKBENCH_SERVER) {
+    assert.fail('VIBE_WORKBENCH_SERVER does not implement the .agents/skills contract');
+  }
+  if (!supportsAgentSkills) t.diagnostic('server revision predates .agents/skills; run this check with VIBE_WORKBENCH_SERVER pointing at the r1 server');
+  else {
+    await A.write('.agents/skills/project-demo/SKILL.md', '# Project demo\n');
+    await A.write('.opencode/skill/legacy-demo/SKILL.md', '# Legacy path\n');
+    const aSkill = await A.mirror.sync(true);
+    assert.equal(aSkill.ok, true, String(aSkill.lastError));
+    const bSkill = await B.mirror.sync(true);
+    assert.equal(bSkill.ok, true, String(bSkill.lastError));
+    assert.equal(await B.read('.agents/skills/project-demo/SKILL.md'), '# Project demo\n');
+    await assert.rejects(() => B.read('.opencode/skill/legacy-demo/SKILL.md'));
+  }
 
   await A.write('.vibe/progress.md', 'A edit');
   await B.write('.vibe/progress.md', 'B edit');

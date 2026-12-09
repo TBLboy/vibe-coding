@@ -1,59 +1,107 @@
-# Vibe Coding for Codex — 0.1.1
+# Vibe Coding for Codex — 0.2.2
 
-One routing Skill, five on-demand engineering methods and a thin compiled JavaScript CLI over the shared Vibe Core. Existing `.vibe/`, Task Schema, policy, state machine, project memory and verification semantics remain the common contract. No background process, MCP, hooks, new project identity or alternate asset format.
+One routing Skill, nine on-demand domain Skills, a deterministic CLI, and official Hooks for Workbench automatic sync. The plugin reuses the existing `.vibe/` memory, Task Schema, policy/state machine, evidence rules, and OpenCode Workbench binding/credentials. It does not create a second project identity, binding, or asset format.
+
+## What changed in 0.2.2
+
+- Fresh authorized remote connection works before `.vibe/` exists. The first sync downloads the remote records; offline initialization remains an explicit alternative.
+- The shared operation lock and daemon lock use generation-specific ownership, recover confirmed dead owners, and preserve ambiguous legacy locks rather than guessing from age. Stop both hosts and old daemons before updating both client implementations; no shared assets or binding migration is required.
+- Five core engineering domains retain detailed task decomposition, architecture decisions and decision-critical technical research, repository cognition, and forward/backward change preservation. No extra specialist Skill is installed or routed.
+- Strict review still needs actual successful native child execution; the CLI cannot independently attest child identity or permission isolation.
+
+## Previous 0.2.1 behavior
+
+- The top-level `vibe-coding` Skill is only a router. The nine domains live under `skills/vibe-coding/references/<domain>/` with their own `SKILL.md`, `agents/openai.yaml` (`allow_implicit_invocation: false`), and detail references.
+- A bound project now performs automatic two-way Workbench sync through `SessionStart`/`UserPromptSubmit`/`PostToolUse`/`Stop`/`SessionEnd` Hooks and one detached daemon per project.
+- Project-scoped Skills use the host-neutral `.agents/skills/` path shared with OpenCode; `.opencode/skill/` is not accepted as a public sync path.
+- Defaults: 10-second periodic sync, 2-second write debounce, bounded pre-prompt sync. Unbound projects make no Workbench requests.
+- Disconnect stops the project daemon before removing the device binding and Key. Manifest, conflicts, recovery files, and local `.vibe/` records remain.
 
 ## Install from the local marketplace
 
-Extract the complete release archive to a local folder. Keep the root `.agents/plugins/marketplace.json` and `codex-plugin/` together. From a Codex installation with the local marketplace feature, use:
+Keep `.agents/plugins/marketplace.json` and `codex-plugin/` together at the repository root. The repository marketplace is named `vibe-coding-local`; confirm the actual configured marketplace before updating.
 
 ```text
-codex plugin marketplace add <absolute-path-to-extracted-root>
+codex plugin list
+codex plugin remove vibe-coding@vibe-coding-local
 codex plugin add vibe-coding@vibe-coding-local
 ```
 
-Use an isolated `CODEX_HOME` for the first smoke test; open a new thread and confirm the Skill is visible. Exact availability and update behavior depend on the installed Codex version. **The desktop host installation and actual native child invocation must still be tested on the target desktop.** The package's local CLI was tested on Linux with Node 22.16.0. Windows/macOS desktop compatibility is not claimed as verified.
+Removing the cached plugin does not delete project `.vibe/` records or Workbench state. Start a new Codex session after updating; if the host reports “Hooks need review”, inspect and trust the five Workbench Hooks once. Hook trust is bound to the installed plugin installation and changes to `hooks/hooks.json` require re-trust.
 
-Node.js 22+ must be available to the host; the original development requirement remains Node >=22.6.0. The release contains compiled JS and the unchanged template. No `npm install`, TypeScript loader, source repository or `--experimental-strip-types` is necessary to run the installed CLI:
+Node.js 22+ must be available.
+
+## Workbench CLI
+
+The six explicit operations are:
 
 ```text
-node <installed-plugin>/scripts/vibe.mjs --version
-node <installed-plugin>/scripts/vibe.mjs project inspect --input input.json
+node <plugin-root>/scripts/vibe.mjs workbench connect --input <json>
+node <plugin-root>/scripts/vibe.mjs workbench status --input <json>
+node <plugin-root>/scripts/vibe.mjs workbench sync --input <json>
+node <plugin-root>/scripts/vibe.mjs workbench conflicts --input <json>
+node <plugin-root>/scripts/vibe.mjs workbench resolve --input <json>
+node <plugin-root>/scripts/vibe.mjs workbench disconnect --input <json>
 ```
 
-Example `input.json` (use a real authorized absolute project path; keep this input outside `.vibe/`):
+`status` and `conflicts` are local read-only operations. `sync` is an explicit immediate fallback; normal work should rely on automatic sync. `resolve` accepts only `keep_remote`, `keep_local`, `merged`, `accept_delete`, or `keep_modified` with the user's exact decision.
 
-```json
-{"workspaceRoot":"D:/Project/example"}
+A Key can come from `WORKBENCH_KEY` or the input JSON. Prefer the environment variable; if a JSON input is unavoidable, keep it outside `.vibe/`, use mode `0600`, and delete it after use. The CLI never prints the Key. Public networks require verified HTTPS. A configured loopback SSH tunnel can reach the remote Workbench; no local Workbench server is required.
+
+Binding, credentials, manifest, conflicts, and recovery state are shared with OpenCode at:
+
+```text
+${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/vibe-worklog/<root-hash>/
 ```
 
-Ask Codex explicitly to use Vibe Coding. The Skill honors fast/balanced/strict for the current task; default balanced. It does not persist Session mode or force process on ordinary work. For existing `.vibe/`, no initialization is required. Blank projects use the existing shared `engineering-dev` template only after preview and explicit approval.
+`codex-sync/` inside that directory only contains Codex session scheduling, daemon log, and the last result; it is not part of the synced project.
 
-## Boundaries and recovery
+## Automatic-sync environment
 
-- Public Task records are readable from another host/device or a subdirectory. Historical evidence paths are not dereferenced on read. To finish file verification or review, use the original current execution root and fresh evidence. No cross-host active Task adoption or automatic migration.
-- The CLI controls only Tasks with matching device-private ownership receipts under `$CODEX_HOME/vibe-coding/task-receipts/`. Do not reconstruct receipts or edit Task JSON to bypass ownership. On receipt/file mismatch stop and inspect. Ordinary Codex work never needs these receipts.
-- The first phase is single-Task serial: digest checks detect observed conflicts but do not provide cross-process or cross-host locking. Create-only writes use a same-directory hard link to avoid clobber; filesystems/sandboxes without that support fail closed. Temporary `.tmp-*` files follow the existing sync scanner's exclusion convention. Windows/other filesystems still need target smoke testing.
-- Strict uses a fresh native child with independent context, not a new read-only sandbox. The child must inspect rather than fix; main Agent binds its genuine verdict to the reviewed Task/evidence. Detected mutations invalidate review; a CLI cannot authenticate child identity, attest test execution, detect all transient writes, or provide security isolation.
-- Pure non-file verification requires structured declared checks and actual result confirmation. The unchanged published Schema disallows empty file-evidence paths and empty textual checks on a pass; new pure non-file records therefore omit absent file evidence and use `nonFileChecks` plus textual checks. Historical non-file forms remain readable. No fake file evidence; do not use this for code changes. External state freshness is not locally attestable.
-- Shared template version 6 and shared sync paths are unchanged, including conditional role/Session rules and existing cross-host project Skill paths. Those rules only apply when the respective host actually provides the capability. Codex does not create or manage those Session files.
+| Variable | Default | Meaning |
+|---|---:|---|
+| `VIBE_WORKBENCH_SYNC_INTERVAL_MS` | `10000` | Periodic sync; `0` disables the periodic tick while keeping event triggers |
+| `VIBE_WORKBENCH_DEBOUNCE_MS` | `2000` | Write debounce |
+| `VIBE_WORKBENCH_PROMPT_SYNC_BUDGET_MS` | `1200` | UserPromptSubmit best-effort sync budget |
 
-## Build, verify, update and remove
+A live session is never stopped because the user is idle. After the last registered session ends, the daemon exits after a fixed 30-second grace. Host-process loss, plugin disable/uninstall, and disconnect also stop it.
 
-For maintainers only (from the extracted source root; run sequentially, not concurrently with a release build):
+Diagnostic overrides: `VIBE_WORKBENCH_DISABLE_DAEMON=1` suppresses daemon spawning (no continuous sync; for isolated tests), and `VIBE_WORKBENCH_CODEX_BIN` selects the Codex binary used for the official plugin-state check (default `codex`). The plugin root, name and marketplace are normally derived from the installed path; `VIBE_WORKBENCH_PLUGIN_ROOT`, `VIBE_WORKBENCH_PLUGIN_NAME` and `VIBE_WORKBENCH_MARKETPLACE` are test/alternate-install overrides.
+
+Hooks never inject planning, approval, or model context. A synchronization failure leaves local work available, uses the existing backoff, and is surfaced by `workbench status`/sync results. Authorization rejection or an archived workspace halts automatic sync rather than retrying blindly.
+
+## Task and project operations
+
+```text
+node <plugin-root>/scripts/vibe.mjs project inspect --input <json>
+node <plugin-root>/scripts/vibe.mjs project prepare-init --input <json>
+node <plugin-root>/scripts/vibe.mjs project apply-init --input <json>
+node <plugin-root>/scripts/vibe.mjs task start --input <json>
+node <plugin-root>/scripts/vibe.mjs task get --input <json>
+node <plugin-root>/scripts/vibe.mjs task transition --input <json>
+node <plugin-root>/scripts/vibe.mjs task apply-review --input <json>
+```
+
+Input JSON files must stay outside the shared `.vibe/` tree. Task mutation uses the current `taskDigest`; receipts live under `$CODEX_HOME/vibe-coding/task-receipts/`. The CLI is deterministic plumbing, not a planner or runtime.
+
+## Build and verification
+
+From the source repository root:
 
 ```text
 npm ci
 npm run verify:codex
 npm run typecheck:core
-npm run verify
+npm run test:core
 ```
 
-The full `verify` suite includes two Workbench integration cases requiring the original sibling Workbench source (see `tests/local-init.test.ts` and `tests/workbench-e2e.test.ts` for explicit overrides). Optional independent JSON Schema oracle: `python3 scripts/verify-codex-schema.py` with Python `jsonschema` installed in a development environment. It is not an installed plugin dependency. Build uses the existing pinned TypeScript compiler and emits only the CLI's import closure; there is no runtime dependency on TypeScript or npm packages.
+`build:codex` compiles only the CLI and Hook import closures into self-contained JavaScript. The installed package contains no TypeScript, OpenCode adapter source, npm dependency, or second sync engine.
 
-Rebuild/update the marketplace source using the host's supported operation, check manifest and CLI version, then open a new test thread. To remove the plugin:
+## Known limits
 
-```text
-codex plugin remove vibe-coding@vibe-coding-local
-```
-
-Removing/disabling the plugin must not delete project `.vibe/`, code, Git history or existing private receipts. User-authorized receipt cleanup can prevent continuation of previously owned Tasks; it is not part of uninstall. No global configuration changes, deployment, push or Workbench connection are performed by this package's CLI.
+- The desktop UI Hook Review flow must be trusted once; a non-interactive `codex exec` silently skips untrusted Hooks. Changing `hooks/hooks.json` requires re-trust.
+- Desktop `SessionEnd` delivery is host-build dependent. When the host emits it (or the host process exits), the daemon cleans the last session and exits after 30 seconds. If a build keeps the same app-server alive without `SessionEnd`, the session registry can remain until plugin disable, uninstall, or disconnect; this must be checked on the installed desktop build.
+- The current remote Workbench is reached through an SSH tunnel over plain HTTP; public TLS is not enabled.
+- No host secure Key input channel exists, so the protected temporary JSON path remains a known limitation.
+- Installed Hook and multi-session behavior are verified through the real CLI host; desktop UI close, disable/remove and re-trust remain a separate acceptance step on the installed desktop build.
+- A newly created remote `engineering-dev` Workspace currently writes an older `AGENTS.md` template than this repository. The first connect can therefore report one template conflict until the server template is separately updated.

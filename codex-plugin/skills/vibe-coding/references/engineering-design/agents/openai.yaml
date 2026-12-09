@@ -1,0 +1,5 @@
+interface:
+  display_name: "Engineering Design"
+  short_description: "Turn requirements into executable technical design"
+policy:
+  allow_implicit_invocation: false

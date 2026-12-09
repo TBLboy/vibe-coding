@@ -1,0 +1,5 @@
+interface:
+  display_name: "Engineering Quality"
+  short_description: "Design evidence and independent strict review"
+policy:
+  allow_implicit_invocation: false

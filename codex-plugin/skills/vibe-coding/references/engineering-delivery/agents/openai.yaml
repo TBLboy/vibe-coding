@@ -1,0 +1,5 @@
+interface:
+  display_name: "Engineering Delivery"
+  short_description: "Implement approved work with real verification"
+policy:
+  allow_implicit_invocation: false

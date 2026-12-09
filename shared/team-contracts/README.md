@@ -1,17 +1,17 @@
 # Shared team contracts
 
-Protocol files used by both the headless workbench server and the OpenCode plugin. They define the path layout, the local binding record, the file manifest and the change-feed messages, so both sides read and write the same formats.
+Protocol files used by the headless Workbench server and both host clients. They define the path layout, the local binding record, the file manifest and the change-feed messages, so every side reads and writes the same formats.
 
 | File | Contract |
 |---|---|
-| `layout.ts` | Five memory layers plus `index.json`, and which server paths are valid |
+| `layout.ts` | Canonical project paths: `AGENTS.md`, `.vibe/` excluding `.vibe/.sync/`, and `.agents/skills/`; cross-platform path validation |
 | `binding.ts` | Directory-to-workspace binding record and its single-binding check |
 | `manifest.ts` | Local file manifest, content hashing and local-change classification |
 | `change-feed.ts` | Change messages the server returns for incremental sync |
 
-## One copy per branch
+## One shared copy
 
-The branches `feat/team-workspace-workbench` and `feat/team-workspace-plugin` each carry this directory, and it must stay byte-identical in both. There is no submodule and no package. Keep it free of server, SQLite, HTTP and OpenCode code.
+The Workbench server and plugin repository carry this shared contract byte-for-byte. There is no submodule and no package. Keep it free of server, SQLite, HTTP and host-specific runtime code. Preserve host-neutral `templates/` when syncing individual contract files.
 
 Drift guard:
 
@@ -22,6 +22,6 @@ Drift guard:
 ## Changing a contract
 
 1. Make the change as one commit on one branch and run its tests.
-2. Regenerate the list: `cd shared/team-contracts && shasum -a 256 binding.test.ts binding.ts change-feed.test.ts change-feed.ts layout.ts manifest.test.ts manifest.ts > SHA256SUMS` (add any new file to the command).
+2. Regenerate the list: `cd shared/team-contracts && shasum -a 256 binding.test.ts binding.ts change-feed.test.ts change-feed.ts layout.ts limits.ts manifest.test.ts manifest.ts > SHA256SUMS` (add any new file to the command).
 3. Cherry-pick the same commit onto the other branch and run its tests.
 4. Run the release check above.

@@ -3,7 +3,9 @@ import test from 'node:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scanSyncFiles } from '../runtime/opencode/plugins/vibe-v2/team/scan.ts';
+import { scanSyncFiles } from '../runtime/workbench/scan.ts';
+import { scanSyncFiles as scanSyncFilesFromOpenCode } from '../runtime/opencode/plugins/vibe-v2/team/scan.ts';
+import { PROJECT_SKILL_ROOT, validateSyncPath } from '../shared/team-contracts/layout.ts';
 
 async function fixture(t: { after(fn: () => Promise<void>): void }) {
   const root = await mkdtemp(join(tmpdir(), 'scan-'));
@@ -16,20 +18,46 @@ const put = async (root: string, rel: string, data: string | Uint8Array) => {
   await writeFile(full, data);
 };
 
-test('scope is AGENTS.md plus all files under .vibe/ or .opencode/skill/, any depth, sorted', async (t) => {
+test('scope is AGENTS.md plus all files under .vibe/ or .agents/skills/, any depth, sorted', async (t) => {
   const root = await fixture(t);
   await put(root, 'AGENTS.md', 'rules');
   await put(root, '.vibe/progress.md', 'p');
   await put(root, '.vibe/lessons/a/b.md', 'l');
   await put(root, '.vibe/tasks/.gitkeep', '');
-  await put(root, '.opencode/skill/demo/SKILL.md', 'skill');
+  await put(root, '.agents/skills/demo/SKILL.md', 'skill');
+  await put(root, '.agents/skills/demo/references/a.md', 'reference');
+  await put(root, '.agents/other/not-synced.md', 'not synced');
+  await put(root, '.opencode/skill/demo/SKILL.md', 'legacy path');
   await put(root, '.opencode/memory/project.md', 'not synced');
   await put(root, '.opencode/opencode.json', '{}');
   await put(root, 'src/app.ts', 'not synced');
   await put(root, 'README.md', 'not synced');
   const result = await scanSyncFiles(root);
-  assert.deepEqual(result.files, ['.opencode/skill/demo/SKILL.md', '.vibe/lessons/a/b.md', '.vibe/progress.md', '.vibe/tasks/.gitkeep', 'AGENTS.md']);
+  assert.deepEqual(result.files, ['.agents/skills/demo/SKILL.md', '.agents/skills/demo/references/a.md', '.vibe/lessons/a/b.md', '.vibe/progress.md', '.vibe/tasks/.gitkeep', 'AGENTS.md']);
   assert.deepEqual(result.warnings, []);
+});
+
+test('shared contract exposes .agents/skills and rejects legacy or host-specific Skill roots', () => {
+  assert.equal(PROJECT_SKILL_ROOT, '.agents/skills');
+  for (const path of ['AGENTS.md', '.vibe/progress.md', '.agents/skills/demo/SKILL.md', '.agents/skills/demo/references/a.md']) {
+    assert.equal(validateSyncPath(path).ok, true, path);
+  }
+  for (const path of ['.opencode/skill/demo/SKILL.md', '.opencode/skills/demo/SKILL.md', '.codex/skills/demo/SKILL.md', '.agents/skills', '.vibe/.sync/manifest.json']) {
+    assert.equal(validateSyncPath(path).ok, false, path);
+  }
+});
+
+test('Codex and OpenCode scanner entrypoints sync the same .agents/skills files', async (t) => {
+  const root = await fixture(t);
+  await put(root, 'AGENTS.md', 'rules');
+  await put(root, '.vibe/progress.md', 'progress');
+  await put(root, '.agents/skills/demo/SKILL.md', 'skill');
+  await put(root, '.opencode/skill/demo/SKILL.md', 'legacy path');
+  const shared = await scanSyncFiles(root);
+  const openCode = await scanSyncFilesFromOpenCode(root);
+  assert.deepEqual(shared, openCode);
+  assert.deepEqual(shared.files, ['.agents/skills/demo/SKILL.md', '.vibe/progress.md', 'AGENTS.md']);
+  assert.ok(!shared.files.some(path => path.startsWith('.opencode/')));
 });
 
 test('device-private .vibe/.sync and temp files are excluded silently', async (t) => {

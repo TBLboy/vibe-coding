@@ -1,0 +1,5 @@
+interface:
+  display_name: "Workbench Remote Ops"
+  short_description: "Administer and diagnose the remote Workbench"
+policy:
+  allow_implicit_invocation: false

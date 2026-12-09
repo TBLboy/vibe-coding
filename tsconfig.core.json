@@ -13,6 +13,7 @@
   },
   "include": [
     "runtime/core/**/*.ts",
+    "runtime/workbench/**/*.ts",
     "shared/**/*.ts",
     "runtime/opencode/plugins/vibe-v2/setup.ts",
     "runtime/opencode/plugins/vibe-v2/session-memory.ts",
