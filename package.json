@@ -8,9 +8,9 @@
     "node": ">=22.6.0"
   },
   "scripts": {
-    "test:core": "node --experimental-strip-types --test tests/*.test.ts shared/team-contracts/*.test.ts",
+    "test:core": "node --experimental-strip-types --import ./tests/canonical-tmp.mjs --test tests/*.test.ts shared/team-contracts/*.test.ts",
     "build:codex": "node scripts/build-codex-plugin.mjs",
-    "test:codex": "node --experimental-strip-types --test tests/codex-*.test.ts",
+    "test:codex": "node --experimental-strip-types --import ./tests/canonical-tmp.mjs --test tests/codex-*.test.ts",
     "typecheck:codex": "tsc --noEmit -p tsconfig.codex.json",
     "verify:codex": "npm run build:codex && npm run test:codex && npm run typecheck:codex",
     "test:py": "python3 scripts/test_vibe_v2_installer.py",
