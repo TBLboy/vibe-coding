@@ -1,4 +1,4 @@
-import { type Snapshot, type Workspace, type Knowledge, type Source, type SourceView, type CreateInput, type Preview, type KnowledgeInput, type Revision, type DocumentVersion, type WorkbenchApi, type OrgNode, type ChangeEvent } from './contracts';
+import { type Snapshot, type Workspace, type Knowledge, type Source, type SourceView, type CreateInput, type Preview, type KnowledgeInput, type Revision, type DocumentVersion, type WorkbenchApi, type OrgNode, type ChangeEvent, type ChangePage } from './contracts';
 
 class RealApiError extends Error {
     constructor(public status: number, message: string) { super(message); }
@@ -206,16 +206,20 @@ export class RealApi implements WorkbenchApi {
         return result.versions;
     }
 
-    async changeHistory(id: string): Promise<ChangeEvent[]> {
-        const changes = await this.changes(id, false);
-        return changes.map((change) => ({
-            seq: change.seq,
-            path: change.path,
-            op: change.op,
-            version: change.version,
-            at: change.createdAt,
-            ...(change.hash === undefined ? {} : { hash: change.hash }),
-        }));
+    async changePage(id: string, since: number, limit = 100): Promise<ChangePage> {
+        const batch = await this.keyed<ChangeBatch>(id, 'GET', `/changes?since=${since}&limit=${limit}&includeContent=0`);
+        return {
+            changes: batch.changes.map((change) => ({
+                seq: change.seq,
+                path: change.path,
+                op: change.op,
+                version: change.version,
+                at: change.createdAt,
+                ...(change.hash === undefined ? {} : { hash: change.hash }),
+            })),
+            nextSeq: batch.nextSeq,
+            hasMore: batch.hasMore,
+        };
     }
 
     async snapshot(): Promise<Snapshot> {

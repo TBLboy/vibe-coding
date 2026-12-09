@@ -76,6 +76,11 @@ export interface ChangeEvent {
     at: string;
     hash?: string;
 }
+export interface ChangePage {
+    changes: ChangeEvent[];
+    nextSeq: number;
+    hasMore: boolean;
+}
 export interface SourceView extends Source {
     state: SourceState;
     orgRevision: number | null;
@@ -125,7 +130,7 @@ export interface WorkbenchApi {
     snapshot(): Promise<Snapshot>;
     document(id: string, path: string, version?: number): Promise<Revision>;
     fileHistory(id: string, path: string): Promise<DocumentVersion[]>;
-    changeHistory(id: string): Promise<ChangeEvent[]>;
+    changePage(id: string, since: number, limit?: number): Promise<ChangePage>;
     write(id: string, path: string, content: string | null, expected: number): Promise<Revision>;
     sourceDiff(id: string, source: string): Promise<SourceView>;
     adopt(id: string, source: string, expected: SourceView, confirm: boolean): Promise<void>;

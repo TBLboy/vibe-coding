@@ -17,6 +17,7 @@ function FileView({ w }: {
 }) {
     const { route, go, guard, notify, refresh, openReview } = useWorkbench();
     const [filter, setFilter] = useState('');
+    const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
     const [mode, setMode] = useState<'read' | 'source'>('read');
     const [inspector, setInspector] = useState(() => window.innerWidth > 1000);
     const [mobileTree, setMobileTree] = useState(false);
@@ -103,7 +104,12 @@ function FileView({ w }: {
         return; setMode(m); setDraft(m === 'source' ? rev?.content ?? '' : null); setBase(m === 'source' ? headVersion : null); };
     const sources = file ? w.sources.filter(s => s.path === file.path || s.kind === 'skill' && file.path.startsWith(s.path)) : [];
     const filtered = files.filter(f => f.path.toLowerCase().includes(filter.toLowerCase()));
-    const tree = (g: string, p: string) => { const a = filtered.filter(f => p.endsWith('/') ? f.path.startsWith(p) : f.path === p); return a.length ? <div className="tree-group" key={p}><div className="tree-title"><Icon name="down" size={12}/>{g}<span>{a.length}</span></div>{a.map(f => <button key={f.path} className={`file-row ${f.path === file?.path ? 'active' : ''}`} onClick={() => choose(f)} title={f.path}><Icon name={isTask(f.path) ? 'shield' : f.path.includes('/skills/') ? 'code' : 'file'} size={16}/><span>{p.endsWith('/') ? f.path.slice(p.length) : basename(f.path)}</span></button>)}</div> : null; };
+    const tree = (g: string, p: string) => {
+        const a = filtered.filter(f => p.endsWith('/') ? f.path.startsWith(p) : f.path === p);
+        if (!a.length) return null;
+        const closed = filter === '' && collapsedGroups.has(p);
+        return <div className="tree-group" key={p}><button type="button" className="tree-title" aria-expanded={!closed} onClick={() => setCollapsedGroups(previous => { const next = new Set(previous); if (next.has(p)) next.delete(p); else next.add(p); return next; })}><Icon name={closed ? 'chevron' : 'down'} size={12}/>{g}<span>{a.length}</span></button>{!closed && a.map(f => <button key={f.path} className={`file-row ${f.path === file?.path ? 'active' : ''}`} onClick={() => choose(f)} title={f.path}><Icon name={isTask(f.path) ? 'shield' : f.path.includes('/skills/') ? 'code' : 'file'} size={16}/><span>{p.endsWith('/') ? f.path.slice(p.length) : basename(f.path)}</span></button>)}</div>;
+    };
     return <div className={`file-workbench ${!inspector ? 'no-inspector' : ''}`}><aside className={`file-browser ${mobileTree ? 'mobile-open' : ''}`}><div className="pane-header"><strong>文件浏览器</strong><IconButton icon="plus" label="新建文件" onClick={() => { setError(''); setNewPath('.vibe/docs/'); setDialog('new'); }}/></div><div className="search-field file-search"><Icon name="search" size={15}/><input aria-label="筛选文件" placeholder="筛选文件" value={filter} onChange={e => setFilter(e.target.value)}/></div><div className="tree-scroll">{groups.map(([g, p]) => tree(g, p))}{filtered.filter(f => !groups.some(([, p]) => p.endsWith('/') ? f.path.startsWith(p) : f.path === p)).map(f => <button key={f.path} className="file-row" onClick={() => choose(f)}>{basename(f.path)}</button>)}{!filtered.length && <Empty title="没有匹配的文件"/>}</div><div className="pane-bottom">{files.length} 份文件 · 公共资产</div></aside><section className="document-pane"><div className="document-toolbar"><IconButton icon="folder" label="打开文件列表" className="mobile-file-toggle" onClick={() => setMobileTree(v => !v)}/><div className="doc-path"><Icon name="file" size={17}/><span title={file?.path}>{file?.path ?? '未选择文件'}</span></div><div className="toolbar-actions">{file && rev && <><Segments items={[{ id: 'read', label: '阅读' }, { id: 'source', label: readonly ? 'JSON' : '源码' }]} value={mode} onChange={changeMode}/>{mode === 'source' && !readonly && !historic && <Button variant="primary" disabled={!dirty || busy} onClick={save}>保存</Button>}<IconButton icon="panel" label="显示或隐藏版本详情" aria-pressed={inspector} onClick={() => setInspector(v => !v)}/></>}</div></div>{historic && <div className="version-banner"><Icon name="clock"/> 正在查看历史版本 v{rev?.version}<div className="grow"/>{!!current && <Button variant="quiet" onClick={() => file && choose(file)}>返回当前</Button>}{!readonly && rev?.content !== null && <Button onClick={() => { setError(''); setDialog('restore'); }}>恢复此版本</Button>}</div>}{!file ? <Empty title="选择一份工程记录" detail="从左侧选择文件，或新建工程文档。"/> : docError ? <div className="error-text" role="alert">{docError}</div> : !rev ? <Empty title={docLoading ? '正在读取工程记录…' : '此文件没有可读取的版本'} detail="只加载当前选中的版本正文，其余版本按需读取。"/> : rev.content === null ? <Empty title="此版本为删除记录" detail="可以查看版本轨迹中的早期内容。" icon="trash"/> : mode === 'source' ? <div className="editor"><div className="editor-gutter" aria-hidden="true">{(draft ?? '').split('\n').map((_, i) => <div key={i}>{i + 1}</div>)}</div><textarea aria-label="文件源码" spellCheck={false} value={draft ?? rev.content} readOnly={readonly || historic} onScroll={e => { const gutter = e.currentTarget.previousElementSibling; if (gutter)
         gutter.scrollTop = e.currentTarget.scrollTop; }} onChange={e => setDraft(e.target.value)}/></div> : <div className="document-scroll"><div className="document-paper"><div className="document-kicker"><span className="blue-line"/>{readonly ? 'TASK RECORD' : 'ENGINEERING RECORD'} <span className="doc-version">V{rev.version}</span></div>{readonly ? <TaskRecord text={rev.content}/> : file.path.endsWith('.md') ? <Markdown text={rev.content}/> : <pre className="raw-content">{rev.content}</pre>}</div></div>}<div className="document-status"><span>{dirty ? '未保存的草稿' : readonly ? 'Task · 只读' : historic ? '历史版本 · 只读' : '云端记录'}</span><span>{rev ? `v${rev.version} · ${new TextEncoder().encode(rev.content ?? '').length} bytes · UTF-8` : ''}</span></div></section>{inspector && <aside className="inspector"><div className="pane-header"><strong>检查器</strong><IconButton icon="close" label="隐藏检查器" onClick={() => setInspector(false)}/></div>{file && rev ? <><div className="inspector-head"><div className="large-file"><Icon name={readonly ? 'shield' : 'file'} size={31}/></div><h3>{basename(file.path)}</h3><State state={historic ? 'workspace_modified' : 'current'} label={historic ? '历史快照' : '当前记录'}/></div><dl className="metadata"><dt>版本</dt><dd>v{rev.version}</dd><dt>修改时间</dt><dd>{fmt(rev.at)}</dd><dt>Change Seq</dt><dd>#{rev.seq}</dd><dt>内容指纹</dt><dd className="mono" title="内容指纹">{rev.hash?.slice(0, 12) ?? '—'}</dd></dl><div className="inspector-section"><h4>版本历史</h4>{(versions ?? []).slice().reverse().map(r => <button className={`revision-row ${r.version === rev.version ? 'active' : ''}`} key={r.version} onClick={() => history(r)}><span className="revision-node"/><div><strong>版本 {r.version}</strong><small>{fmt(r.at)} · {r.op === 'delete' ? '删除' : '写入'}</small></div>{r.version === current?.version && <span className="current-text">当前</span>}</button>)}{!versions && <p className="muted">正在加载版本历史…</p>}{versions && !versions.length && <p className="muted">暂无版本历史</p>}</div>{sources.length > 0 && <div className="inspector-section"><h4>知识来源</h4>{sources.map(s => <Button key={s.id} icon="branch" variant="quiet" onClick={() => openReview(w.id, s.id)}>{s.title}</Button>)}</div>}{!readonly && !historic && !!current && <div className="inspector-section"><Button icon="trash" variant="quiet" onClick={() => { setError(''); setDialog('delete'); }}>删除文件</Button></div>}</> : <Empty title="未选择文件"/>}</aside>}
  {dialog && <Modal title={dialog === 'new' ? '新建工程文件' : dialog === 'delete' ? '删除工程文件' : dialog === 'restore' ? '恢复历史版本' : '保存被版本保护拦截'} subtitle={dialog === 'conflict' ? '你的草稿仍保留。请与最新版本人工比较。' : undefined} onClose={() => { if (!busy)
@@ -114,22 +120,49 @@ function FileView({ w }: {
 function Changes({ w }: {
     w: W;
 }) {
+    const PAGE = 100;
     const { go } = useWorkbench();
     const [filter, setFilter] = useState('all');
     const [search, setSearch] = useState('');
     const [events, setEvents] = useState<ChangeEvent[] | null>(null);
+    const [hasOlder, setHasOlder] = useState(false);
+    const [loadingOlder, setLoadingOlder] = useState(false);
     const [error, setError] = useState('');
     useEffect(() => {
         let cancelled = false;
         setEvents(null);
         setError('');
-        void api.changeHistory(w.id)
-            .then(next => { if (!cancelled) setEvents(next); })
+        setHasOlder(false);
+        const since = Math.max(0, w.seq - PAGE);
+        void api.changePage(w.id, since, PAGE)
+            .then(page => {
+                if (cancelled) return;
+                setEvents(page.changes);
+                setHasOlder(page.changes.length > 0 && page.changes[0].seq > 1);
+            })
             .catch((e: Error) => { if (!cancelled) setError(e.message); });
         return () => { cancelled = true; };
-    }, [w.id]);
+    }, [w.id, w.seq]);
+    const loadOlder = async () => {
+        if (!events?.length || loadingOlder) return;
+        setLoadingOlder(true);
+        setError('');
+        try {
+            const since = Math.max(0, events[0].seq - 1 - PAGE);
+            const page = await api.changePage(w.id, since, PAGE);
+            setEvents(previous => {
+                const known = new Set((previous ?? []).map(event => event.seq));
+                return [...page.changes.filter(event => !known.has(event.seq)), ...(previous ?? [])];
+            });
+            setHasOlder(page.changes.length > 0 && page.changes[0].seq > 1);
+        } catch (e) {
+            setError((e as Error).message);
+        } finally {
+            setLoadingOlder(false);
+        }
+    };
     const rows = (events ?? []).filter(event => event.path.includes(search) && (filter === 'all' || filter === event.op)).sort((a, b) => b.seq - a.seq);
-    return <div className="inner-page"><div className="section-title"><div><h2>变更记录</h2><p>按工作空间序列追溯每一次写入与删除，正文按需读取。</p></div><div className="seq">#{w.seq}</div></div><div className="filter-row"><div className="search-field"><Icon name="search"/><input placeholder="筛选路径" aria-label="筛选变更路径" value={search} onChange={e => setSearch(e.target.value)}/></div><select aria-label="变更类型" value={filter} onChange={e => setFilter(e.target.value)}><option value="all">全部变更</option><option value="upsert">写入</option><option value="delete">删除</option></select></div>{error ? <div className="error-text" role="alert">读取变更记录失败：{error}</div> : events === null ? <Empty title="正在加载变更记录" detail="只读取变更元数据，不加载历史正文。"/> : <><table className="data-table"><thead><tr><th>序列</th><th>工程记录</th><th>操作</th><th>版本</th><th>时间</th></tr></thead><tbody>{rows.map(event => <tr key={event.seq}><td className="mono">#{event.seq}</td><td><button className="path-link" onClick={() => go({ page: 'workspace', ws: w.id, tab: 'files', path: event.path, version: event.version })}>{event.path}</button></td><td><State state={event.op === 'delete' ? 'source_deleted' : 'current'} label={event.op === 'delete' ? '删除' : '写入'}/></td><td className="mono">v{event.version}</td><td>{fmt(event.at)}</td></tr>)}</tbody></table>{!rows.length && <Empty title="暂无变更"/>}</>}</div>;
+    return <div className="inner-page"><div className="section-title"><div><h2>变更记录</h2><p>按工作空间序列追溯每一次写入与删除，正文按需读取。</p></div><div className="seq">#{w.seq}</div></div><div className="filter-row"><div className="search-field"><Icon name="search"/><input placeholder="筛选路径" aria-label="筛选变更路径" value={search} onChange={e => setSearch(e.target.value)}/></div><select aria-label="变更类型" value={filter} onChange={e => setFilter(e.target.value)}><option value="all">全部变更</option><option value="upsert">写入</option><option value="delete">删除</option></select></div>{error ? <div className="error-text" role="alert">读取变更记录失败：{error}</div> : events === null ? <Empty title="正在加载变更记录" detail="只读取最近 100 条变更元数据，历史正文不加载。"/> : <><table className="data-table"><thead><tr><th>序列</th><th>工程记录</th><th>操作</th><th>版本</th><th>时间</th></tr></thead><tbody>{rows.map(event => <tr key={event.seq}><td className="mono">#{event.seq}</td><td><button className="path-link" onClick={() => go({ page: 'workspace', ws: w.id, tab: 'files', path: event.path, version: event.version })}>{event.path}</button></td><td><State state={event.op === 'delete' ? 'source_deleted' : 'current'} label={event.op === 'delete' ? '删除' : '写入'}/></td><td className="mono">v{event.version}</td><td>{fmt(event.at)}</td></tr>)}</tbody></table>{!rows.length && <Empty title="暂无变更"/>}<div className="filter-row"><span className="muted">已加载 {events.length} / {w.seq} 条</span><div className="grow"/>{hasOlder && <Button disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? '正在加载…' : '加载更早的变更'}</Button>}</div></>}</div>;
 }
 function Sources({ w }: {
     w: W;
