@@ -1,30 +1,17 @@
 import raw from './seed.json';
-import { latest, type Snapshot, type Workspace, type Knowledge, type Source, type SourceView, type SourceState, type CreateInput, type Preview, type KnowledgeInput, type Revision, type WorkbenchApi } from './contracts';
+import { latest, sourceView, isTask, type Snapshot, type Workspace, type Knowledge, type Source, type SourceView, type SourceState, type CreateInput, type Preview, type KnowledgeInput, type Revision, type WorkbenchApi } from './contracts';
+export { sourceView };
 export class ApiError extends Error {
     constructor(public status: number, message: string) { super(message); }
 }
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
-const hash = (text: string) => { let h = 2166136261; for (const ch of text)
-    h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0; return h.toString(16).padStart(8, '0'); };
 const uid = (p: string) => p + '_' + (globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2));
 const template = [{ path: 'AGENTS.md', content: '# 工程约定\n\n- 保持工程资产契约一致。\n' }, { path: '.vibe/progress.md', content: '# 工程进展\n\n## 当前阶段\n尚未建立。\n' }, { path: '.vibe/requirements/README.md', content: '# 需求索引\n' }, { path: '.vibe/lessons/README.md', content: '# 经验索引\n' }, { path: '.vibe/framework/defects.md', content: '# 框架缺陷\n' }];
-export const isTask = (path: string) => path.startsWith('.vibe/tasks/') && path.endsWith('.json');
 const validPath = (p: string) => (p === 'AGENTS.md' || p.startsWith('.vibe/') || p.startsWith('.agents/skills/')) && p !== '.vibe/.sync' && !p.startsWith('.vibe/.sync/') && !p.includes('\\') && !p.split('/').some(x => !x || x === '.' || x === '..' || x.startsWith('.tmp-')) && !p.includes('task-receipt');
 const keyPath = (k: Knowledge, p: string) => k.kind === 'rule' ? 'AGENTS.md' : k.kind === 'doc' ? `.vibe/docs/${k.slug}` : `.agents/skills/${k.slug}/${p}`;
 const marker = (id: string, closing = false) => `<!-- ${closing ? '/' : ''}vibe-rule:${id} -->`;
-const ruleBody = (text: string | null, id: string) => { if (text === null)
-    return null; const start = marker(id), end = marker(id, true); if (text.split(start).length !== 2 || text.split(end).length !== 2 || text.indexOf(start) > text.indexOf(end))
-    return null; return text.split(start)[1].split(end)[0].trim(); };
-export function sourceView(s: Snapshot, w: Workspace, source: Source): SourceView {
-    const k = s.knowledge.find(x => x.id === source.knowledgeId && !x.deleted), paths = Array.from(new Set([...source.baseline.map(f => f.path), ...(k?.files.map(f => f.path) ?? [])]));
-    const versions: Record<string, number> = {};
-    const pairs = paths.map(path => { const dest = source.kind === 'rule' ? 'AGENTS.md' : source.kind === 'skill' ? source.path + path : source.path; const f = w.files.find(x => x.path === dest); versions[dest] = f ? latest(f).version : 0; let content = f ? latest(f).content : null; if (source.kind === 'rule')
-        content = ruleBody(content, source.knowledgeId); return { path, baseline: source.baseline.find(x => x.path === path)?.content ?? null, org: k?.files.find(x => x.path === path)?.content ?? null, workspace: content }; });
-    const same = (a: string | null, b: string | null) => a === b || (source.kind === 'rule' && a !== null && b !== null && a.trim() === b.trim());
-    const ob = pairs.every(p => same(p.org, p.baseline)), wb = pairs.every(p => same(p.workspace, p.baseline)), ow = pairs.every(p => same(p.org, p.workspace));
-    const state: SourceState = !k ? 'source_deleted' : pairs.some(p => p.baseline !== null && p.workspace === null) ? source.kind === 'rule' ? 'unlocatable' : 'workspace_deleted' : ow ? 'current' : wb ? 'org_updated' : ob ? 'workspace_modified' : 'conflict';
-    return { ...source, title: k?.title ?? source.title, state, orgRevision: k?.revision ?? null, pairs, readVersions: versions, orgHash: k ? hash(JSON.stringify(k.files)) : null };
-}
+const hash = (text: string) => { let h = 2166136261; for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0; return h.toString(16).padStart(8, '0'); };
+const ruleBody = (text: string | null, id: string) => { if (text === null) return null; const start = marker(id), end = marker(id, true); if (text.split(start).length !== 2 || text.split(end).length !== 2 || text.indexOf(start) > text.indexOf(end)) return null; return text.split(start)[1].split(end)[0].trim(); };
 export class MockApi implements WorkbenchApi {
     private data: Snapshot = clone(raw as Snapshot);
     private delay = 90;

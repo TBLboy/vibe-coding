@@ -1,6 +1,6 @@
 # Workbench server (single-user worklog sync)
 
-Pure API server. It keeps one authoritative `AGENTS.md` plus a full `.vibe/` per workspace; any authorized client binds a project root with a workspace Key and syncs both ways. Both supported Vibe Coding hosts use the same client logic and protocol; the server never dispatches Agents, modifies Task semantics or assumes a host identity. There is no web UI, no accounts, no members and no task board. Use Node 24+ (SQLite APIs). No runtime package dependencies.
+Pure API server. It keeps one authoritative `AGENTS.md` plus a full `.vibe/` per workspace; any authorized client binds a project root with a workspace Key and syncs both ways. Both supported Vibe Coding hosts use the same client logic and protocol; the server never dispatches Agents, modifies Task semantics or assumes a host identity. The API server has no web UI; an optional same-origin React console and BFF live outside this server under ../web and ../gateway. There are no accounts, no members and no task board. Use Node 24+ (SQLite APIs). No runtime package dependencies.
 
 ## Run
 

@@ -1,0 +1,28 @@
+[Unit]
+Description=Vibe Workbench API (loopback only)
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/vibe-workbench
+Environment=TEAM_HOST=127.0.0.1
+Environment=TEAM_PORT=7410
+Environment=TEAM_DB_PATH=/home/ubuntu/vibe-data/workspace.sqlite
+Environment=TEAM_ORG_ID=org_default
+EnvironmentFile=-/home/ubuntu/vibe-data/workbench.env
+ExecStart=/usr/bin/node server/main.ts
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/ubuntu/vibe-data
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

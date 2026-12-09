@@ -1,3 +1,4 @@
-/** Application API composition root. Only the mock transport is wired in this release. */
-export { api, isTask, sourceView } from './mock';
+/** Application API composition root. Production uses the same-origin BFF only. */
+export { api } from './real';
+export { isTask, sourceView } from './contracts';
 export type { WorkbenchApi } from './contracts';

@@ -1,0 +1,54 @@
+{
+	admin off
+	auto_https disable_redirects
+	# Browsers omit SNI when the host is an IP literal; fall back to the IP site.
+	default_sni 49.233.90.195
+}
+
+# Plain HTTP: ACME HTTP-01 for the IP certificate, everything else redirects.
+# Port 80 must be reachable; 49.233.90.195.sslip.io is not usable because the
+# provider intercepts unfiled domain names (HTTP block page / TLS reset).
+http://49.233.90.195 {
+	redir https://49.233.90.195{uri} permanent
+	encode zstd gzip
+	log {
+		output file /var/log/caddy/workbench-http.log
+		format json
+	}
+}
+
+# Browser UI over the server IP: HTTPS + Basic Auth at the BFF.
+https://49.233.90.195 {
+	tls {
+		# Let's Encrypt issues IP certificates only under the short-lived profile
+		# (6 days). Caddy renews automatically via ARI.
+		issuer acme {
+			profile shortlived
+			email workbench.deploy@163.com
+			disable_tlsalpn_challenge
+		}
+	}
+	encode zstd gzip
+	handle /api/* {
+		reverse_proxy 127.0.0.1:7410
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8787
+	}
+	log {
+		output file /var/log/caddy/workbench-ip.log
+		format json
+	}
+}
+
+# Legacy machine-client endpoint, kept byte-for-byte compatible with the
+# pre-migration deployment so existing device bindings keep syncing.
+# Plain HTTP: still token-authenticated, but traffic is not encrypted.
+# Retire it once every client points at https://49.233.90.195/api.
+:8443 {
+	reverse_proxy 127.0.0.1:7410
+	log {
+		output file /var/log/caddy/workbench-api.log
+		format json
+	}
+}

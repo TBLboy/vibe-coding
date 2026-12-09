@@ -1,6 +1,6 @@
 # Vibe Workbench — Neutral Engineering Record Service
 
-This is the single API-only personal engineering record service (Node.js + SQLite schema 7). OpenCode, Codex and other authorized clients use the same workspace, Key, file/version/change-feed protocol. The server does not know or select an AI host and does not execute or control Tasks, agents, models or skills. There are no accounts, members, team tasks or web management UI. See [server guide](server/README.md) for configuration and API.
+This is the single API-only personal engineering record service (Node.js + SQLite schema 7). OpenCode, Codex and other authorized clients use the same workspace, Key, file/version/change-feed protocol. The server does not know or select an AI host and does not execute or control Tasks, agents, models or skills. The API has no accounts, members, team tasks or task board. An optional same-origin React console lives under `web/` and is served by the BFF under `gateway/`; it uses single-user Basic Auth at the edge. See [server guide](server/README.md) for configuration and API.
 
 Workbench is the primary initializer. Empty creation uses the canonical engineering-dev template; explicit local initialization uses the generated companion pack; existing logs can be imported atomically via `/api/workspaces/import`. Git remains independent.
 
@@ -23,3 +23,19 @@ The template source is `server/templates/`; export the paired plugin pack with `
 See `docs/` for the retained V2 contracts. Historical verification/roadmap files refer to earlier versions, not proof of current production acceptance. Real desktop/model behavior and cloud deployment remain separate acceptance gates.
 
 Current server-only hardening and release checks: [WORKBENCH-SERVER-REVIEW.md](WORKBENCH-SERVER-REVIEW.md).
+## Web console and deployment
+
+The production browser surface is the React app in `web/`, served with the same-origin BFF in `gateway/`. The BFF injects the admin credential for admin routes and the selected Workspace Key for workspace routes; neither credential is part of the frontend build.
+
+```text
+Internet -> Caddy :443 -> 127.0.0.1:8787 (BFF/static) -> 127.0.0.1:7410 (API)
+```
+
+Build and check both surfaces:
+
+```sh
+npm run verify
+npm run verify:web
+```
+
+Deployment units and the TLS reverse-proxy configuration are in `deploy/`; read [deploy/README.md](deploy/README.md) before exposing the service.

@@ -1,0 +1,29 @@
+[Unit]
+Description=Workbench Web BFF and static frontend
+After=network.target workbench.service
+Wants=workbench.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/vibe-workbench
+EnvironmentFile=/home/ubuntu/vibe-data/workbench.env
+EnvironmentFile=/home/ubuntu/vibe-data/workbench-web.env
+Environment=WORKBENCH_UPSTREAM_URL=http://127.0.0.1:7410
+Environment=WORKBENCH_STATIC_DIR=/home/ubuntu/vibe-workbench/web/dist
+Environment=GATEWAY_HOST=127.0.0.1
+Environment=GATEWAY_PORT=8787
+ExecStart=/usr/bin/node --experimental-strip-types gateway/main.ts
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

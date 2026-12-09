@@ -1,0 +1,349 @@
+import { type Snapshot, type Workspace, type Knowledge, type Source, type SourceView, type CreateInput, type Preview, type KnowledgeInput, type Revision, type WorkbenchApi, type OrgNode } from './contracts';
+
+class RealApiError extends Error {
+    constructor(public status: number, message: string) { super(message); }
+}
+
+interface WorkspaceInfo { id: string; name: string; type: string; createdAt: string; orgNodeId: string | null }
+interface ChangeItem { seq: number; path: string; op: 'upsert' | 'delete'; version: number; createdAt: string; hash?: string; content?: string }
+interface ChangeBatch { changes: ChangeItem[]; nextSeq: number; hasMore: boolean }
+interface ServerSource {
+    id: string; knowledgeId: string; kind: 'skill' | 'rule' | 'doc'; title: string | null;
+    workspacePath: string; baselineRevision: number; state: SourceView['state']; org: { revision: number | null };
+}
+interface ServerKnowledgeInfo {
+    id: string; nodeId: string; kind: 'skill' | 'rule' | 'doc'; title: string; slug: string | null;
+    fileName: string | null; revision: number; deletedAt?: string | null;
+}
+interface ServerKnowledgeFile { path: string; content: string; hash?: string }
+interface RawSourceDiff {
+    state: SourceView['state'];
+    readVersions?: { agentsVersion?: number; documents?: { path: string; version: number }[] };
+    baseline?: { text: string | null; available?: boolean };
+    org?: { revision?: number | null; text: string | null; hash?: string | null; available?: boolean };
+    workspace?: { text: string | null };
+    files?: {
+        path: string;
+        baseline: { text: string | null };
+        org: { text: string | null };
+        workspace: { text: string | null };
+    }[];
+}
+interface ServerPreview {
+    targets?: { knowledgeId: string; path: string; version: number }[];
+    conflicts?: { type?: string; path?: string; knowledgeId?: string }[];
+    readVersions?: { agentsVersion?: number; documents?: { path: string; version: number }[] };
+}
+interface PendingPreview { readVersions?: ServerPreview['readVersions']; workspaceId: string | null }
+
+const SEGMENT = (value: string) => encodeURIComponent(value);
+const documentPath = (path: string) => path.split('/').map(SEGMENT).join('/');
+const idempotencyKey = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+const normalizeReadVersions = (value: ServerPreview['readVersions']): Record<string, number> => {
+    const versions: Record<string, number> = {};
+    if (!value) return versions;
+    if (typeof value.agentsVersion === 'number') versions['AGENTS.md'] = value.agentsVersion;
+    for (const item of value.documents ?? []) versions[item.path] = item.version;
+    return versions;
+};
+const preconditionPayload = (view: SourceView) => {
+    const preconditions: Record<string, unknown> = { orgRevision: view.orgRevision, orgHash: view.orgHash, documents: [] };
+    const documents: { path: string; version: number }[] = [];
+    for (const [path, version] of Object.entries(view.readVersions)) {
+        if (path === 'AGENTS.md') preconditions.agentsVersion = version;
+        else documents.push({ path, version });
+    }
+    preconditions.documents = documents;
+    return preconditions;
+};
+const conflictReason = (conflict: { type?: string }) => conflict.type === 'duplicate_rule_content'
+    ? '规则内容重复，需要选择锚定已有规则或跳过'
+    : conflict.type === 'already_sourced' ? '该知识已经引入' : '目标路径冲突';
+
+export class RealApi implements WorkbenchApi {
+    private cached: Snapshot | null = null;
+    private pending = new Map<string, PendingPreview>();
+
+    private async request<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+        const response = await fetch(path, {
+            method,
+            credentials: 'same-origin',
+            headers: {
+                'X-Workbench-Request': '1',
+                ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+                ...headers,
+            },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        const text = await response.text();
+        let payload: unknown = null;
+        try { payload = text ? JSON.parse(text) : null; } catch { payload = text; }
+        if (!response.ok) {
+            const message = payload && typeof payload === 'object' && 'error' in payload
+                ? String((payload as { error?: { message?: string } }).error?.message ?? response.statusText)
+                : response.statusText || `HTTP ${response.status}`;
+            throw new RealApiError(response.status, message);
+        }
+        return payload as T;
+    }
+
+    private async workspaceKey(id: string): Promise<string> {
+        const result = await this.request<{ key: string }>('GET', `/bff/proxy/admin/workspaces/${SEGMENT(id)}/key`);
+        return result.key;
+    }
+
+    private async keyed<T>(id: string, method: string, suffix: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+        return this.request<T>(method, `/bff/proxy/ws/${SEGMENT(id)}${suffix}`, body, headers);
+    }
+
+    private async changes(id: string): Promise<ChangeItem[]> {
+        const all: ChangeItem[] = [];
+        let since = 0;
+        for (;;) {
+            const batch = await this.keyed<ChangeBatch>(id, 'GET', `/changes?since=${since}&limit=500`);
+            all.push(...batch.changes);
+            if (!batch.hasMore || batch.nextSeq === since) break;
+            since = batch.nextSeq;
+        }
+        return all;
+    }
+
+    async snapshot(): Promise<Snapshot> {
+        const [workspaceResult, treeResult] = await Promise.all([
+            this.request<{ workspaces: WorkspaceInfo[] }>('GET', '/bff/proxy/admin/workspaces'),
+            this.request<{ nodes: OrgNode[] }>('GET', '/bff/proxy/admin/org/tree'),
+        ]);
+        const nodes: OrgNode[] = treeResult.nodes.map((node) => ({ id: node.id, name: node.name, parentId: node.parentId }));
+        const workspaces = await Promise.all(workspaceResult.workspaces.map(async (info) => {
+            const [changes, sourceResult] = await Promise.all([
+                this.changes(info.id),
+                this.keyed<{ sources: ServerSource[] }>(info.id, 'GET', '/sources'),
+            ]);
+            const byPath = new Map<string, Map<number, Revision>>();
+            let seq = 0;
+            for (const change of changes) {
+                seq = Math.max(seq, change.seq);
+                const revisions = byPath.get(change.path) ?? new Map<number, Revision>();
+                revisions.set(change.version, {
+                    version: change.version,
+                    content: change.op === 'delete' ? null : change.content ?? null,
+                    at: change.createdAt,
+                    seq: change.seq,
+                    hash: change.hash ?? null,
+                });
+                byPath.set(change.path, revisions);
+            }
+            const files = [...byPath.entries()].map(([path, revisions]) => ({
+                path,
+                revisions: [...revisions.values()].sort((a, b) => a.version - b.version || a.seq - b.seq),
+            })).filter((file) => file.revisions.length > 0);
+            const sources: Source[] = sourceResult.sources.map((source) => ({
+                id: source.id,
+                knowledgeId: source.knowledgeId,
+                title: source.title ?? source.knowledgeId,
+                kind: source.kind,
+                path: source.workspacePath,
+                baselineRevision: source.baselineRevision,
+                baseline: [],
+                state: source.state,
+                orgRevision: source.org.revision,
+            }));
+            const workspace: Workspace = {
+                id: info.id,
+                name: info.name,
+                orgNodeId: info.orgNodeId,
+                type: 'engineering-dev',
+                files,
+                sources,
+                seq,
+            };
+            return workspace;
+        }));
+
+        const summaries = new Map<string, ServerKnowledgeInfo>();
+        await Promise.all(nodes.map(async (node) => {
+            const scope = await this.request<{ knowledge: ServerKnowledgeInfo[] }>('GET', `/bff/proxy/admin/org/scope?nodeId=${SEGMENT(node.id)}`);
+            for (const item of scope.knowledge) summaries.set(item.id, item);
+        }));
+        const knowledge = await Promise.all([...summaries.values()].map(async (summary) => {
+            const detail = await this.request<{ knowledge: ServerKnowledgeInfo; files: ServerKnowledgeFile[] }>('GET', `/bff/proxy/admin/org/knowledge/${SEGMENT(summary.id)}`);
+            const item: Knowledge = {
+                id: detail.knowledge.id,
+                nodeId: detail.knowledge.nodeId,
+                kind: detail.knowledge.kind,
+                title: detail.knowledge.title,
+                slug: detail.knowledge.fileName ?? detail.knowledge.slug ?? '',
+                revision: detail.knowledge.revision,
+                files: detail.files.map((file) => ({ path: file.path, content: file.content })),
+            };
+            return item;
+        }));
+        const snapshot = { workspaces, nodes, knowledge };
+        this.cached = snapshot;
+        return snapshot;
+    }
+
+    async write(id: string, path: string, content: string | null, expected: number): Promise<Revision> {
+        const headers = { 'If-Match': String(expected), 'Idempotency-Key': idempotencyKey() };
+        const change = content === null
+            ? await this.keyed<{ seq: number }>(id, 'DELETE', `/documents/${documentPath(path)}`, undefined, headers)
+            : await this.keyed<{ seq: number }>(id, 'PUT', `/documents/${documentPath(path)}`, { content }, headers);
+        const doc = await this.keyed<{ version: number; content: string | null; hash: string | null; updatedAt: string }>(id, 'GET', `/documents/${documentPath(path)}`);
+        return { version: doc.version, content: doc.content, at: doc.updatedAt, seq: change.seq, hash: doc.hash };
+    }
+
+    private async sourceSummary(id: string, sourceId: string): Promise<Source | undefined> {
+        if (!this.cached) await this.snapshot();
+        return this.cached?.workspaces.find((workspace) => workspace.id === id)?.sources.find((source) => source.id === sourceId);
+    }
+
+    async sourceDiff(id: string, sourceId: string): Promise<SourceView> {
+        const [source, raw] = await Promise.all([
+            this.sourceSummary(id, sourceId),
+            this.keyed<RawSourceDiff>(id, 'GET', `/sources/${SEGMENT(sourceId)}/diff`),
+        ]);
+        if (!source) throw new RealApiError(404, '来源不存在');
+        const pairs = raw.files?.map((file) => ({ path: file.path, baseline: file.baseline.text, org: file.org.text, workspace: file.workspace.text }))
+            ?? [{ path: source.kind === 'rule' ? 'AGENTS.md' : source.path, baseline: raw.baseline?.text ?? null, org: raw.org?.text ?? null, workspace: raw.workspace?.text ?? null }];
+        return {
+            ...source,
+            title: source.title,
+            state: raw.state,
+            orgRevision: raw.org?.revision ?? source.orgRevision ?? null,
+            pairs,
+            readVersions: normalizeReadVersions(raw.readVersions),
+            orgHash: raw.org?.hash ?? null,
+        };
+    }
+
+    async adopt(id: string, sourceId: string, expected: SourceView, confirm: boolean): Promise<void> {
+        if (!confirm) throw new RealApiError(422, '需要确认采用组织版本');
+        await this.keyed(id, 'POST', `/sources/${SEGMENT(sourceId)}/update?confirm=overwrite_workspace_copy`, {
+            mode: 'adopt_org',
+            confirm: 'overwrite_workspace_copy',
+            preconditions: preconditionPayload(expected),
+        }, { 'Idempotency-Key': idempotencyKey() });
+    }
+
+    async detach(id: string, sourceId: string, confirm: boolean): Promise<void> {
+        if (!confirm) throw new RealApiError(422, '需要确认解除来源');
+        await this.request('POST', `/bff/proxy/admin/workspaces/${SEGMENT(id)}/sources/${SEGMENT(sourceId)}/detach?confirm=detach_source`, undefined, { 'Idempotency-Key': idempotencyKey() });
+    }
+
+    async preview(id: string | null, input: CreateInput): Promise<Preview> {
+        if (!input.name.trim()) throw new RealApiError(422, '请输入工作空间名称');
+        if (!id && input.files) {
+            if (input.knowledgeIds.length) throw new RealApiError(422, '导入已有工程时不能同时继承组织知识');
+            if (!input.files.some((file) => file.path === 'AGENTS.md') || !input.files.some((file) => file.path === '.vibe/progress.md')) {
+                throw new RealApiError(422, '导入需要 AGENTS.md 和 .vibe/progress.md');
+            }
+            const fingerprint = await this.fingerprint({ kind: 'import', input });
+            this.pending.set(fingerprint, { workspaceId: null });
+            return { targets: input.files.map((file) => ({ knowledgeId: '', path: file.path, version: 0 })), conflicts: [], fingerprint };
+        }
+        const path = id ? `/bff/proxy/ws/${SEGMENT(id)}/knowledge/check` : '/bff/proxy/admin/workspaces/preview';
+        const body = id
+            ? { knowledgeIds: input.knowledgeIds }
+            : { name: input.name, type: 'engineering-dev', orgNodeId: input.orgNodeId, knowledgeIds: input.knowledgeIds };
+        const result = await this.request<ServerPreview>('POST', path, body);
+        const preview = {
+            targets: result.targets ?? [],
+            conflicts: (result.conflicts ?? []).map((conflict) => ({ knowledgeId: conflict.knowledgeId ?? '', path: conflict.path ?? '', reason: conflictReason(conflict) })),
+        };
+        const fingerprint = await this.fingerprint({ id, body, preview });
+        this.pending.set(fingerprint, { readVersions: result.readVersions, workspaceId: id });
+        return { ...preview, fingerprint };
+    }
+
+    async create(input: CreateInput, preview: Preview): Promise<Workspace> {
+        if (!this.pending.has(preview.fingerprint)) throw new RealApiError(409, '创建预检已失效，请重新检查');
+        const headers = { 'Idempotency-Key': idempotencyKey() };
+        const result = input.files
+            ? await this.request<{ workspace: WorkspaceInfo }>('POST', '/bff/proxy/admin/workspaces/import', {
+                name: input.name, type: 'engineering-dev', orgNodeId: input.orgNodeId, files: input.files,
+            }, headers)
+            : await this.request<{ workspace: WorkspaceInfo }>('POST', '/bff/proxy/admin/workspaces', {
+                name: input.name, type: 'engineering-dev', orgNodeId: input.orgNodeId, knowledgeIds: input.knowledgeIds,
+            }, headers);
+        this.pending.delete(preview.fingerprint);
+        const snapshot = await this.snapshot();
+        const created = snapshot.workspaces.find((workspace) => workspace.id === result.workspace.id);
+        if (!created) throw new RealApiError(502, '工作空间已创建，但读取快照失败，请刷新页面');
+        return created;
+    }
+
+    async inherit(id: string, input: CreateInput, preview: Preview): Promise<void> {
+        const pending = this.pending.get(preview.fingerprint);
+        if (!pending || pending.workspaceId !== id) throw new RealApiError(409, '引入预检已失效，请重新检查');
+        await this.keyed(id, 'POST', '/knowledge/import', {
+            knowledgeIds: input.knowledgeIds,
+            preconditions: pending.readVersions ?? { documents: [] },
+        }, { 'Idempotency-Key': idempotencyKey() });
+        this.pending.delete(preview.fingerprint);
+    }
+
+    async rename(id: string, name: string, node: string | null): Promise<void> {
+        if (!name.trim()) throw new RealApiError(422, '请输入名称');
+        await this.request('PATCH', `/bff/proxy/admin/workspaces/${SEGMENT(id)}`, { name: name.trim(), orgNodeId: node });
+    }
+
+    async archive(id: string, confirm: boolean): Promise<void> {
+        if (!confirm) throw new RealApiError(422, '需要确认归档');
+        await this.request('DELETE', `/bff/proxy/admin/workspaces/${SEGMENT(id)}?confirm=archive_workspace`);
+    }
+
+    private knowledgeBody(input: KnowledgeInput, existing?: Knowledge): Record<string, unknown> {
+        const kind = existing?.kind ?? input.kind;
+        if (kind === 'rule') return { title: input.title, body: input.files[0]?.content ?? '' };
+        if (kind === 'doc') {
+            const fileName = existing?.slug ?? input.slug;
+            return { title: input.title, fileName, files: [{ path: fileName, content: input.files[0]?.content ?? '' }] };
+        }
+        return { title: input.title, slug: existing?.slug ?? input.slug, files: input.files };
+    }
+
+    async saveKnowledge(input: KnowledgeInput, id?: string, expected?: number): Promise<void> {
+        const existing = id ? this.cached?.knowledge.find((item) => item.id === id) : undefined;
+        const body = this.knowledgeBody(input, existing);
+        if (id) {
+            if (expected === undefined) throw new RealApiError(409, '缺少知识修订版本');
+            await this.request('PATCH', `/bff/proxy/admin/org/knowledge/${SEGMENT(id)}`, body, {
+                'If-Match': String(expected), 'Idempotency-Key': idempotencyKey(),
+            });
+        } else {
+            const kind = input.kind;
+            await this.request('POST', `/bff/proxy/admin/org/nodes/${SEGMENT(input.nodeId)}/knowledge`, {
+                ...body, kind, ...(kind === 'skill' ? { slug: input.slug } : {}),
+            }, { 'Idempotency-Key': idempotencyKey() });
+        }
+    }
+
+    async deleteKnowledge(id: string, confirm: boolean): Promise<void> {
+        if (!confirm) throw new RealApiError(422, '需要确认删除');
+        await this.request('DELETE', `/bff/proxy/admin/org/knowledge/${SEGMENT(id)}?confirm=delete_org_knowledge`, undefined, { 'Idempotency-Key': idempotencyKey() });
+    }
+
+    async saveNode(name: string, parentId: string | null, id?: string): Promise<void> {
+        if (!name.trim()) throw new RealApiError(422, '请输入组织名称');
+        if (id) await this.request('PATCH', `/bff/proxy/admin/org/nodes/${SEGMENT(id)}`, { name: name.trim() }, { 'Idempotency-Key': idempotencyKey() });
+        else await this.request('POST', '/bff/proxy/admin/org/nodes', { name: name.trim(), parentId }, { 'Idempotency-Key': idempotencyKey() });
+    }
+
+    async key(id: string): Promise<string> {
+        return this.workspaceKey(id);
+    }
+
+    private async fingerprint(value: unknown): Promise<string> {
+        const text = JSON.stringify(value);
+        if (!globalThis.crypto?.subtle) return text.length.toString(16);
+        const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    }
+}
+
+export const api = new RealApi();
+export { RealApiError };
+
+
+
+

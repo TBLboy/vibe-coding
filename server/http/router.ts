@@ -264,7 +264,7 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
     try { options.logger?.({ event: "api_request", method, route, status: reply.status, durationMs: Date.now() - started }); }
     catch { process.stderr.write("Workbench request logger failed\n"); }
   };
-  const tuning = { requestTimeout: 65000, headersTimeout: 5000, keepAliveTimeout: 1000, maxHeaderSize: 16384 };
+  const tuning = { requestTimeout: 65000, headersTimeout: 5000, keepAliveTimeout: 5000, maxHeaderSize: 16384 };
   // TLS is opt-in; without it the server stays plain HTTP and must not be exposed publicly.
   return options.tls
     ? createSecureServer({ ...tuning, cert: readFileSync(options.tls.cert), key: readFileSync(options.tls.key) }, handler)

@@ -104,17 +104,25 @@ export function getChanges(value: DbLike, query: ChangeQuery): ChangeBatch {
   if (available.length < limit + 1 && lastAvailable !== head) {
     throw new Error("change-feed: trailing sequence gap");
   }
-  const batch: ChangeBatch = { changes: [], nextSeq: query.since, hasMore: head > query.since };
+  // Size accounting must stay O(n): re-stringifying the whole batch for every
+  // candidate change is quadratic and made large change feeds take seconds.
+  // prefix/suffix mirror the exact JSON produced for ChangeBatch below.
+  const prefixBytes = Buffer.byteLength('{"changes":[', "utf8");
+  const suffixBytes = (seq: number) => Buffer.byteLength(`],"nextSeq":${seq},"hasMore":${seq < head}}`, "utf8");
+  const changes: ChangeWithContent[] = [];
+  let bodyBytes = 0;
   for (const change of available.slice(0, limit)) {
-    const candidate: ChangeBatch = {
-      changes: [...batch.changes, change], nextSeq: change.seq, hasMore: change.seq < head,
-    };
-    if (Buffer.byteLength(JSON.stringify(candidate), "utf8") > maxBytes) {
-      if (batch.changes.length === 0) throw new Error("change-feed: response too large");
+    const itemBytes = Buffer.byteLength(JSON.stringify(change), "utf8");
+    const candidateBody = bodyBytes + (changes.length > 0 ? 1 : 0) + itemBytes;
+    if (prefixBytes + candidateBody + suffixBytes(change.seq) > maxBytes) {
+      if (changes.length === 0) throw new Error("change-feed: response too large");
       break;
     }
-    Object.assign(batch, candidate);
+    changes.push(change);
+    bodyBytes = candidateBody;
   }
+  const nextSeq = changes.at(-1)?.seq ?? query.since;
+  const batch: ChangeBatch = { changes, nextSeq, hasMore: nextSeq < head };
   if (Buffer.byteLength(JSON.stringify(batch), "utf8") > maxBytes) {
     throw new Error("change-feed: response too large");
   }

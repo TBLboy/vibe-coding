@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.core.json",
+  "include": [
+    "gateway/**/*.ts"
+  ]
+}

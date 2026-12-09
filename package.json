@@ -11,7 +11,11 @@
     "start:team": "node --experimental-strip-types server/main.ts",
     "test:core": "node --experimental-strip-types --test tests/*.test.ts shared/team-contracts/*.test.ts",
     "typecheck:core": "tsc --noEmit -p tsconfig.core.json",
-    "verify": "npm run test:core && npm run typecheck:core"
+    "verify": "npm run test:core && npm run typecheck:core",
+    "start:web": "node --experimental-strip-types gateway/main.ts",
+    "test:gateway": "node --experimental-strip-types --test gateway/bff.test.ts",
+    "verify:web": "npm --prefix web test && npm --prefix web run build && npm run typecheck:gateway && npm run test:gateway",
+    "typecheck:gateway": "tsc --noEmit -p tsconfig.gateway.json"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
