@@ -110,7 +110,7 @@ export function validateTaskRecord(value: unknown, expectedTaskID?: string): str
         for (const finding of record.findings) {
           const item = finding as Record<string, unknown> | null;
           if (!item || typeof item !== "object" || !oneOf(FINDING_SEVERITIES, item.severity) ||
-            ["requirement", "location", "problem", "requiredChange"].some((key) => typeof item[key] !== "string" || !String(item[key]).trim())) {
+            ["requirement", "location", "problem", "requiredChange"].some((key) => typeof item[key] !== "string")) {
             problems.push("review.findings entries must carry severity, requirement, location, problem and requiredChange");
             break;
           }
