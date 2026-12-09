@@ -1,0 +1,685 @@
+{
+  "nodes": [
+    {
+      "id": "node_rd",
+      "name": "工程研发",
+      "parentId": null
+    },
+    {
+      "id": "node_client",
+      "name": "客户端",
+      "parentId": "node_rd"
+    },
+    {
+      "id": "node_platform",
+      "name": "平台基础设施",
+      "parentId": "node_rd"
+    }
+  ],
+  "knowledge": [
+    {
+      "id": "kn_release",
+      "nodeId": "node_client",
+      "kind": "skill",
+      "title": "发布检查",
+      "slug": "release-check",
+      "revision": 4,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "content": "# 发布检查\n\n## 发布门禁\n- 检查 schema 版本和公共同步契约。\n- 执行真实 HTTP 集成测试。\n- 验证断网恢复及版本冲突。\n\n## 新增检查\n- 确认所有真实宿主验收已执行或明确标记未执行。\n"
+        }
+      ]
+    },
+    {
+      "id": "kn_rule",
+      "nodeId": "node_rd",
+      "kind": "rule",
+      "title": "工程验证规范",
+      "slug": "kn_rule",
+      "revision": 7,
+      "files": [
+        {
+          "path": "rule",
+          "content": "- 交付前必须执行类型检查与单元测试。\n  未验证的行为必须显式记录。\n  - 禁止在前端源码中硬编码管理凭据。"
+        }
+      ]
+    },
+    {
+      "id": "kn_arch",
+      "nodeId": "node_platform",
+      "kind": "doc",
+      "title": "架构决策备忘",
+      "slug": "architecture-notes.md",
+      "revision": 2,
+      "files": [
+        {
+          "path": "architecture-notes.md",
+          "content": "# 架构决策备忘\n\nWorkbench 负责工程资产的版本存储与同步，不执行 Agent。\n\n- SQLite schema 7\n- Workspace Key 隔离\n- Change feed 增量同步\n"
+        }
+      ]
+    },
+    {
+      "id": "kn_guide",
+      "nodeId": "node_rd",
+      "kind": "doc",
+      "title": "工程交付清单",
+      "slug": "delivery-checklist.md",
+      "revision": 1,
+      "files": [
+        {
+          "path": "delivery-checklist.md",
+          "content": "# 工程交付清单\n\n- 明确交付范围。\n- 保存验收证据。\n- 记录已知限制。\n"
+        }
+      ]
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "ws_vibe",
+      "name": "vibe-coding",
+      "orgNodeId": "node_client",
+      "type": "engineering-dev",
+      "seq": 20,
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# 工程约定\n\n- 工程记录采用统一的 .vibe/ 规范。\n- 所有变更以真实证据验收。\n\n## 项目级规则\n\n（暂无）\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 1,
+              "hash": "8de439358de439358de439358de439358de439358de439358de439358de43935"
+            },
+            {
+              "version": 2,
+              "content": "# 工程约定\n\n- 工程记录采用统一的 .vibe/ 规范。\n- 所有变更以真实证据验收。\n\n## 项目级规则\n\n（暂无）\n\n<!-- vibe-rule:kn_rule -->\n- 交付前必须执行类型检查与单元测试。\n  - 禁止在前端源码中硬编码管理凭据。\n<!-- /vibe-rule:kn_rule -->\n",
+              "at": "2026-12-07T09:20:00+08:00",
+              "seq": 8,
+              "hash": "cad08cc7cad08cc7cad08cc7cad08cc7cad08cc7cad08cc7cad08cc7cad08cc7"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/progress.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Project Progress\n\n## Current stage\n\nNot yet established.\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 2,
+              "hash": "4b0430584b0430584b0430584b0430584b0430584b0430584b0430584b043058"
+            },
+            {
+              "version": 2,
+              "content": "# 工程进展\n\n## 当前阶段\n自动同步实现与回归验证。\n",
+              "at": "2026-12-06T10:20:00+08:00",
+              "seq": 9,
+              "hash": "3e0367f73e0367f73e0367f73e0367f73e0367f73e0367f73e0367f73e0367f7"
+            },
+            {
+              "version": 3,
+              "content": "# 工程进展\n\n## 当前阶段\nWorkbench 自动同步与工程资产管理进入联合验收。\n\n## 已完成\n- [x] Codex 与 OpenCode 共用工作空间绑定及同步协议\n- [x] 修复同步操作锁失效恢复\n- [x] 核心工程方法按需路由\n\n## 关键决策\n- Workbench 保持宿主中立，只管理公共工程资产。\n- 采用 `.agents/skills/` 统一项目 Skill 目录。\n- 不将本地 Task receipt 或设备状态同步到云端。\n\n## 剩余工作\n- [ ] 真实 Codex 桌面宿主验收\n- [ ] 腾讯云隔离工作空间端到端测试\n\n> 工程记录应反映当前事实，而不是流水日志。未执行的验收不得标记为通过。\n",
+              "at": "2026-12-09T14:20:00+08:00",
+              "seq": 19,
+              "hash": "d442bfcad442bfcad442bfcad442bfcad442bfcad442bfcad442bfcad442bfca"
+            },
+            {
+              "version": 4,
+              "content": "# 工程进展\n\n## 当前阶段\nWorkbench 自动同步与工程资产管理进入联合验收。\n\n## 已完成\n- [x] Codex 与 OpenCode 共用工作空间绑定及同步协议\n- [x] 修复同步操作锁失效恢复\n- [x] 核心工程方法按需路由\n\n## 关键决策\n- Workbench 保持宿主中立，只管理公共工程资产。\n- 采用 `.agents/skills/` 统一项目 Skill 目录。\n- 不将本地 Task receipt 或设备状态同步到云端。\n\n## 剩余工作\n- [ ] 真实 Codex 桌面宿主验收\n- [ ] 腾讯云隔离工作空间端到端测试\n\n> 工程记录应反映当前事实，而不是流水日志。未执行的验收不得标记为通过。\n\n",
+              "at": "2026-12-09T15:20:00+08:00",
+              "seq": 20,
+              "hash": "e513db40e513db40e513db40e513db40e513db40e513db40e513db40e513db40"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/docs/.gitkeep",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 3,
+              "hash": "811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/requirements/README.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Requirements Index\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 4,
+              "hash": "648743bc648743bc648743bc648743bc648743bc648743bc648743bc648743bc"
+            },
+            {
+              "version": 2,
+              "content": "# 需求索引\n\n- REQ-001 · 工程资产同步（active）\n",
+              "at": "2026-12-07T10:20:00+08:00",
+              "seq": 11,
+              "hash": "de89ded4de89ded4de89ded4de89ded4de89ded4de89ded4de89ded4de89ded4"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/tasks/.gitkeep",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 5,
+              "hash": "811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/lessons/README.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Lessons Index\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 6,
+              "hash": "98dc252798dc252798dc252798dc252798dc252798dc252798dc252798dc2527"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/framework/defects.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Framework Defects\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 7,
+              "hash": "06a185ea06a185ea06a185ea06a185ea06a185ea06a185ea06a185ea06a185ea"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/requirements/REQ-001.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# REQ-001 · 工程资产同步\n\n## 业务基线\n- 一个本地工程绑定一个远端工作空间。\n- 自动同步不依赖模型调用。\n\n## 验收\n- 绑定后双向增量同步。\n- 断网恢复不丢失工程记录。\n",
+              "at": "2026-12-07T10:20:00+08:00",
+              "seq": 10,
+              "hash": "2fac4d842fac4d842fac4d842fac4d842fac4d842fac4d842fac4d842fac4d84"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/docs/architecture-notes.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# 架构决策备忘\n\nWorkbench 负责工程资产的版本存储与同步，不执行 Agent。\n\n- SQLite schema 7\n- Workspace Key 隔离\n- Change feed 增量同步\n",
+              "at": "2026-12-05T10:20:00+08:00",
+              "seq": 12,
+              "hash": "21ed04b421ed04b421ed04b421ed04b421ed04b421ed04b421ed04b421ed04b4"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/docs/sync-contract.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# 同步契约\n\n## 公共资产\n- AGENTS.md\n- .vibe/（不含 .sync/）\n- .agents/skills/\n\n## 版本保护\n所有文档写入都携带 If-Match。\n",
+              "at": "2026-12-08T15:20:00+08:00",
+              "seq": 13,
+              "hash": "8a1839548a1839548a1839548a1839548a1839548a1839548a1839548a183954"
+            }
+          ]
+        },
+        {
+          "path": ".agents/skills/release-check/SKILL.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# 发布检查\n\n## 发布门禁\n- 检查 schema 版本和公共同步契约。\n- 执行真实 HTTP 集成测试。\n- 验证断网恢复及版本冲突。\n",
+              "at": "2026-12-07T14:20:00+08:00",
+              "seq": 14,
+              "hash": "c79b7571c79b7571c79b7571c79b7571c79b7571c79b7571c79b7571c79b7571"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/tasks/TASK-017.json",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "{\n  \"id\": \"TASK-017\",\n  \"title\": \"自动同步闭环验证\",\n  \"goal\": \"确认工作空间绑定后持续同步\",\n  \"doneWhen\": [\n    \"断网恢复通过\",\n    \"无静默覆盖\"\n  ],\n  \"policy\": \"balanced\",\n  \"status\": \"active\",\n  \"phase\": \"verify\",\n  \"decisions\": [],\n  \"verification\": {\n    \"status\": \"not_run\",\n    \"summary\": \"\",\n    \"checks\": [],\n    \"limitations\": [\n      \"真实宿主验收尚未执行\"\n    ]\n  }\n}",
+              "at": "2026-12-08T16:20:00+08:00",
+              "seq": 15,
+              "hash": "ac24def2ac24def2ac24def2ac24def2ac24def2ac24def2ac24def2ac24def2"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/lessons/LESSON-001.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# 同步锁异常退出\n\n## 经验\n同步进程异常退出后必须可以安全回收失效锁。\n",
+              "at": "2026-12-08T18:20:00+08:00",
+              "seq": 16,
+              "hash": "c96ada2dc96ada2dc96ada2dc96ada2dc96ada2dc96ada2dc96ada2dc96ada2d"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/docs/obsolete-sync.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# 已废弃旧方案",
+              "at": "2026-12-06T10:20:00+08:00",
+              "seq": 17,
+              "hash": "ca088a2aca088a2aca088a2aca088a2aca088a2aca088a2aca088a2aca088a2a"
+            },
+            {
+              "version": 2,
+              "content": null,
+              "at": "2026-12-09T11:20:00+08:00",
+              "seq": 18,
+              "hash": null
+            }
+          ]
+        }
+      ],
+      "sources": [
+        {
+          "id": "src_release",
+          "knowledgeId": "kn_release",
+          "title": "发布检查",
+          "kind": "skill",
+          "path": ".agents/skills/release-check/",
+          "baselineRevision": 3,
+          "baseline": [
+            {
+              "path": "SKILL.md",
+              "content": "# 发布检查\n\n## 发布门禁\n- 检查 schema 版本和公共同步契约。\n- 执行真实 HTTP 集成测试。\n- 验证断网恢复及版本冲突。\n"
+            }
+          ]
+        },
+        {
+          "id": "src_rule",
+          "knowledgeId": "kn_rule",
+          "title": "工程验证规范",
+          "kind": "rule",
+          "path": "AGENTS.md",
+          "baselineRevision": 6,
+          "baseline": [
+            {
+              "path": "rule",
+              "content": "- 交付前必须执行类型检查。\n  - 禁止硬编码管理凭据。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ws_vr",
+      "name": "unified-vr-teleop",
+      "orgNodeId": "node_client",
+      "type": "engineering-dev",
+      "seq": 9,
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# 工程约定\n\n- 工程记录采用统一的 .vibe/ 规范。\n- 所有变更以真实证据验收。\n\n## 项目级规则\n\n（暂无）\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 1,
+              "hash": "8de439358de439358de439358de439358de439358de439358de439358de43935"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/progress.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Project Progress\n\n## Current stage\n\nNot yet established.\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 2,
+              "hash": "4b0430584b0430584b0430584b0430584b0430584b0430584b0430584b043058"
+            },
+            {
+              "version": 2,
+              "content": "# 工程进展\n\n## 当前阶段\n遥操作链路集成与延迟验证。\n",
+              "at": "2026-12-09T12:20:00+08:00",
+              "seq": 8,
+              "hash": "9fbc1c029fbc1c029fbc1c029fbc1c029fbc1c029fbc1c029fbc1c029fbc1c02"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/docs/.gitkeep",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 3,
+              "hash": "811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/requirements/README.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Requirements Index\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 4,
+              "hash": "648743bc648743bc648743bc648743bc648743bc648743bc648743bc648743bc"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/tasks/.gitkeep",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 5,
+              "hash": "811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/lessons/README.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Lessons Index\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 6,
+              "hash": "98dc252798dc252798dc252798dc252798dc252798dc252798dc252798dc2527"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/framework/defects.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Framework Defects\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 7,
+              "hash": "06a185ea06a185ea06a185ea06a185ea06a185ea06a185ea06a185ea06a185ea"
+            }
+          ]
+        },
+        {
+          "path": ".agents/skills/release-check/SKILL.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# 发布检查\n\n## 发布门禁\n- 检查 schema 版本和公共同步契约。\n- 执行真实 HTTP 集成测试。\n- 验证断网恢复及版本冲突。\n",
+              "at": "2026-12-07T10:20:00+08:00",
+              "seq": 9,
+              "hash": "c79b7571c79b7571c79b7571c79b7571c79b7571c79b7571c79b7571c79b7571"
+            }
+          ]
+        }
+      ],
+      "sources": [
+        {
+          "id": "src_vr_release",
+          "knowledgeId": "kn_release",
+          "title": "发布检查",
+          "kind": "skill",
+          "path": ".agents/skills/release-check/",
+          "baselineRevision": 3,
+          "baseline": [
+            {
+              "path": "SKILL.md",
+              "content": "# 发布检查\n\n## 发布门禁\n- 检查 schema 版本和公共同步契约。\n- 执行真实 HTTP 集成测试。\n- 验证断网恢复及版本冲突。\n"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ws_pear",
+      "name": "pear",
+      "orgNodeId": null,
+      "type": "engineering-dev",
+      "seq": 8,
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# 工程约定\n\n- 工程记录采用统一的 .vibe/ 规范。\n- 所有变更以真实证据验收。\n\n## 项目级规则\n\n（暂无）\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 1,
+              "hash": "8de439358de439358de439358de439358de439358de439358de439358de43935"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/progress.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Project Progress\n\n## Current stage\n\nNot yet established.\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 2,
+              "hash": "4b0430584b0430584b0430584b0430584b0430584b0430584b0430584b043058"
+            },
+            {
+              "version": 2,
+              "content": "# 工程进展\n\n## 当前阶段\n需求基线整理。\n",
+              "at": "2026-12-08T13:20:00+08:00",
+              "seq": 8,
+              "hash": "eec31cbeeec31cbeeec31cbeeec31cbeeec31cbeeec31cbeeec31cbeeec31cbe"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/docs/.gitkeep",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 3,
+              "hash": "811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/requirements/README.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Requirements Index\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 4,
+              "hash": "648743bc648743bc648743bc648743bc648743bc648743bc648743bc648743bc"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/tasks/.gitkeep",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 5,
+              "hash": "811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/lessons/README.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Lessons Index\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 6,
+              "hash": "98dc252798dc252798dc252798dc252798dc252798dc252798dc252798dc2527"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/framework/defects.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Framework Defects\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 7,
+              "hash": "06a185ea06a185ea06a185ea06a185ea06a185ea06a185ea06a185ea06a185ea"
+            }
+          ]
+        }
+      ],
+      "sources": []
+    },
+    {
+      "id": "ws_atlas",
+      "name": "atlas-console",
+      "orgNodeId": "node_platform",
+      "type": "engineering-dev",
+      "seq": 9,
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# 工程约定\n\n- 工程记录采用统一的 .vibe/ 规范。\n- 所有变更以真实证据验收。\n\n## 项目级规则\n\n（暂无）\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 1,
+              "hash": "8de439358de439358de439358de439358de439358de439358de439358de43935"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/progress.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Project Progress\n\n## Current stage\n\nNot yet established.\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 2,
+              "hash": "4b0430584b0430584b0430584b0430584b0430584b0430584b0430584b043058"
+            },
+            {
+              "version": 2,
+              "content": "# 工程进展\n\n## 当前阶段\n平台接口验证。\n",
+              "at": "2026-12-06T10:20:00+08:00",
+              "seq": 8,
+              "hash": "653dc8d1653dc8d1653dc8d1653dc8d1653dc8d1653dc8d1653dc8d1653dc8d1"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/docs/.gitkeep",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 3,
+              "hash": "811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/requirements/README.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Requirements Index\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 4,
+              "hash": "648743bc648743bc648743bc648743bc648743bc648743bc648743bc648743bc"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/tasks/.gitkeep",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 5,
+              "hash": "811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/lessons/README.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Lessons Index\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 6,
+              "hash": "98dc252798dc252798dc252798dc252798dc252798dc252798dc252798dc2527"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/framework/defects.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# Framework Defects\n",
+              "at": "2026-12-02T10:20:00+08:00",
+              "seq": 7,
+              "hash": "06a185ea06a185ea06a185ea06a185ea06a185ea06a185ea06a185ea06a185ea"
+            }
+          ]
+        },
+        {
+          "path": ".vibe/docs/architecture-notes.md",
+          "revisions": [
+            {
+              "version": 1,
+              "content": "# 架构决策备忘\n\nWorkbench 负责工程资产的版本存储与同步，不执行 Agent。\n\n- SQLite schema 7\n- Workspace Key 隔离\n- Change feed 增量同步\n",
+              "at": "2026-12-06T10:20:00+08:00",
+              "seq": 9,
+              "hash": "21ed04b421ed04b421ed04b421ed04b421ed04b421ed04b421ed04b421ed04b4"
+            }
+          ]
+        }
+      ],
+      "sources": [
+        {
+          "id": "src_atlas_arch",
+          "knowledgeId": "kn_arch",
+          "title": "架构决策备忘",
+          "kind": "doc",
+          "path": ".vibe/docs/architecture-notes.md",
+          "baselineRevision": 2,
+          "baseline": [
+            {
+              "path": "architecture-notes.md",
+              "content": "# 架构决策备忘\n\nWorkbench 负责工程资产的版本存储与同步，不执行 Agent。\n\n- SQLite schema 7\n- Workspace Key 隔离\n- Change feed 增量同步\n"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
