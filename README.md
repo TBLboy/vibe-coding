@@ -1,6 +1,6 @@
-# Vibe Coding V2 — Personal Workbench
+# Vibe Workbench — Neutral Engineering Record Service
 
-This branch is the API-only personal engineering log service (Node.js + SQLite V5). The companion plugin contains the OpenCode Runtime and Skills. There are no accounts, members, team tasks or web management UI. See [server guide](server/README.md) for configuration and API.
+This is the single API-only personal engineering record service (Node.js + SQLite schema 7). OpenCode, Codex and other authorized clients use the same workspace, Key, file/version/change-feed protocol. The server does not know or select an AI host and does not execute or control Tasks, agents, models or skills. There are no accounts, members, team tasks or web management UI. See [server guide](server/README.md) for configuration and API.
 
 Workbench is the primary initializer. Empty creation uses the canonical engineering-dev template; explicit local initialization uses the generated companion pack; existing logs can be imported atomically via `/api/workspaces/import`. Git remains independent.
 
@@ -14,6 +14,12 @@ npm run verify
 npm run start:team
 ```
 
+The companion plugin maintains one shared Workbench client (`runtime/workbench/` in the latest plugin tree). OpenCode and Codex own their local automatic-sync scheduling and use the same server protocol. The server never schedules or starts a local client. The server has no host-specific API, credential, workspace type or runtime dependency. Private bindings, receipts and conflict copies are device-local. Git/code are outside the sync scope.
+
+The organization knowledge library publishes project Skills to the single shared `.agents/skills/<slug>/` directory. Codex is the primary host; current OpenCode also discovers this standard directory. Workbench stores and synchronizes selected files, never invokes a Skill or selects a host. No legacy path alias or automatic migration is provided; deploy matching client/server versions before creating project Skill records.
+
 The template source is `server/templates/`; export the paired plugin pack with `node --experimental-strip-types scripts/export-template.ts <companion>/shared/team-contracts/templates/engineering-dev.json`. The companion's local-init test compares the actual exported bytes and installed output. Do not independently edit the generated pack.
 
-See `docs/` for the retained V2 contracts. Historical verification/roadmap files refer to earlier versions, not proof of current production acceptance. Real OpenCode/model and cloud deployment are separate acceptance gates.
+See `docs/` for the retained V2 contracts. Historical verification/roadmap files refer to earlier versions, not proof of current production acceptance. Real desktop/model behavior and cloud deployment remain separate acceptance gates.
+
+Current server-only hardening and release checks: [WORKBENCH-SERVER-REVIEW.md](WORKBENCH-SERVER-REVIEW.md).

@@ -1,3 +1,4 @@
+import { PROJECT_SKILL_ROOT } from "../../shared/team-contracts/layout.ts";
 import type { TeamDatabase } from "../store/sqlite.ts";
 import { ApiError, invalid, notFound } from "../http/errors.ts";
 import { deleteDocument, getDocument, writeDocument } from "./documents.ts";
@@ -374,7 +375,7 @@ function runCheck(store: TeamDatabase, workspaceId: string, knowledgeIds: string
     // TRK-06/AC23: an active source (or, for rules, an existing anchor) means already sourced —
     // no write, no second source, and never a blocking path/duplicate conflict (§8.2).
     if (hasActiveSource(store, workspaceId, k.id) || (k.kind === "rule" && hasRuleAnchor(agentsContent, k.id))) {
-      const path = k.kind === "rule" ? "AGENTS.md" : k.kind === "doc" ? `.vibe/docs/${k.fileName}` : `.opencode/skill/${k.slug}/`;
+      const path = k.kind === "rule" ? "AGENTS.md" : k.kind === "doc" ? `.vibe/docs/${k.fileName}` : `${PROJECT_SKILL_ROOT}/${k.slug}/`;
       conflicts.push({ type: "already_sourced", knowledgeId: k.id, path, existing: "workspace" });
       targets.push({ knowledgeId: k.id, path, version: k.kind === "rule" ? agentsVersion : 0 });
       continue;
@@ -402,12 +403,12 @@ function runCheck(store: TeamDatabase, workspaceId: string, knowledgeIds: string
     } else {
       const folded = (k.slug ?? "").toLowerCase();
       if (slugs.has(folded)) {
-        conflicts.push({ type: "path_conflict", knowledgeId: k.id, path: `.opencode/skill/${k.slug}/`, existing: "selection" });
+        conflicts.push({ type: "path_conflict", knowledgeId: k.id, path: `${PROJECT_SKILL_ROOT}/${k.slug}/`, existing: "selection" });
         continue;
       }
       slugs.add(folded);
       for (const file of item.files) {
-        const path = `.opencode/skill/${k.slug}/${file.path}`;
+        const path = `${PROJECT_SKILL_ROOT}/${k.slug}/${file.path}`;
         const doc = getDocument(store, { workspaceId, path });
         if (doc && doc.deletedAt === null) conflicts.push({ type: "path_conflict", knowledgeId: k.id, path, existing: "workspace" });
         else documents.push({ path, version: doc?.version ?? 0 });
@@ -508,7 +509,7 @@ export function importKnowledge(store: TeamDatabase, workspaceId: string, body: 
         imported.push({ knowledgeId: k.id, status: "imported" });
       } else {
         for (const file of item.files) {
-          const path = k.kind === "doc" ? `.vibe/docs/${k.fileName}` : `.opencode/skill/${k.slug}/${file.path}`;
+          const path = k.kind === "doc" ? `.vibe/docs/${k.fileName}` : `${PROJECT_SKILL_ROOT}/${k.slug}/${file.path}`;
           writeDocument(store, { workspaceId, path, content: file.content, expectedVersion: currentVersions.get(path) ?? 0, now: iso });
         }
         written.push(item);

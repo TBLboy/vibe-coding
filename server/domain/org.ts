@@ -3,7 +3,7 @@ import type { TeamDatabase } from "../store/sqlite.ts";
 import { ApiError, notFound, invalid, text } from "../http/errors.ts";
 import { hashContent } from "../../shared/team-contracts/manifest.ts";
 import { MAX_DOCUMENT_BYTES, pathsCollide, validText } from "../../shared/team-contracts/limits.ts";
-import { validateServerPath } from "../../shared/team-contracts/layout.ts";
+import { PROJECT_SKILL_ROOT, validateServerPath } from "../../shared/team-contracts/layout.ts";
 import { normalizeRuleBody } from "./anchors.ts";
 import { validateWorkspacePath } from "./paths.ts";
 
@@ -173,7 +173,7 @@ function filesFromBody(body: Record<string, unknown>, kind: KnowledgeKind): { sl
     const content = item.content;
     if (typeof path !== "string" || !validateServerPath(path).ok || seen.has(path) || [...seen].some((previous) => pathsCollide(previous, path))) invalid("Invalid knowledge file path");
     if (kind === "doc" && item.path !== fileName) invalid("Document path must match fileName");
-    const targetPath = kind === "doc" ? `.vibe/docs/${path}` : kind === "skill" ? `.opencode/skill/${slug}/${path}` : path;
+    const targetPath = kind === "doc" ? `.vibe/docs/${path}` : kind === "skill" ? `${PROJECT_SKILL_ROOT}/${slug}/${path}` : path;
     if (kind !== "rule" && !validateWorkspacePath(targetPath).ok) invalid("Invalid knowledge target path");
     if (typeof content !== "string" || !validText(content)) invalid("Invalid knowledge file content");
     if (Buffer.byteLength(content, "utf8") > MAX_DOCUMENT_BYTES) throw new ApiError(413, "too_large", "Knowledge file is too large");

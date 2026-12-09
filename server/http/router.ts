@@ -93,7 +93,8 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
       const now = clock();
       // Reject unauthorized requests before buffering the body, but drain the stream so the client receives the HTTP error instead of ECONNRESET.
       const deny = (error: ApiError): never => {
-        drain = new Promise<void>((resolve) => { req.once("end", resolve); req.once("close", resolve); req.resume(); });
+        // Revalidation after readBody runs after end; do not wait for an event already emitted.
+        if (!req.readableEnded && !req.destroyed) drain = new Promise<void>((resolve) => { req.once("end", resolve); req.once("close", resolve); req.resume(); });
         throw error;
       };
       // A Key presented on an admin route is a valid credential for the wrong audience: 403, not 401.
@@ -111,7 +112,7 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
         const n = (store.db.prepare("SELECT count(*) AS n FROM workspace WHERE archived_at IS NULL").get() as { n: number }).n;
         reply = { status: 200, body: { ok: true, schemaVersion: CURRENT_SCHEMA_VERSION, workspaceCount: n } };
       } else if (rawPath === "/api/connect" && method === "POST") {
-        route = "connect"; const id = keyed(); await readBody(req); reply = { status: 200, body: { workspace: getWorkspace(store, id) } };
+        route = "connect"; const id = keyed(); await readBody(req); keyed(id); reply = { status: 200, body: { workspace: getWorkspace(store, id) } };
       } else if (rawPath === "/api/workspaces" && method === "POST") {
         route = "workspaces.create"; admin();
         const body = await readBody(req);
@@ -190,7 +191,10 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
            else if (suffix.match(/^\/sources\/[^/]+\/update$/u) && method === "POST") {
              route = "sources.update"; keyed(workspaceId); const sourceId = orgIdentifier(suffix.split("/")[2]), confirm = parameter(url, "confirm");
              const body = await readBody(req, MAX_IMPORT_BODY); body.confirm = confirm;
-             reply = store.transaction(() => idempotentMutation(store, workspaceId, req.headers["idempotency-key"], { method, path: rawPath, confirm, body }, now, () => ({ status: 200, body: { source: updateSource(store, workspaceId, sourceId, body, now) } })));
+             reply = store.transaction(() => {
+               keyed(workspaceId);
+               return idempotentMutation(store, workspaceId, req.headers["idempotency-key"], { method, path: rawPath, confirm, body }, now, () => ({ status: 200, body: { source: updateSource(store, workspaceId, sourceId, body, now) } }));
+             });
            }
            else if (suffix.match(/^\/sources\/[^/]+\/detach$/u) && method === "POST") {
              route = "sources.detach"; admin(); getWorkspace(store, workspaceId); const sourceId = orgIdentifier(suffix.split("/")[2]), confirm = parameter(url, "confirm");
@@ -199,13 +203,16 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
                () => ({ status: 200, body: { source: detachSource(store, workspaceId, sourceId, now) } }));
             }
           else if (suffix === "/organization" && method === "GET") { route = "workspaces.organization"; admin(); getWorkspace(store, workspaceId); reply = { status: 200, body: listWorkspaceSources(store, workspaceId) }; }
-          else if (suffix === "/knowledge/check" && method === "POST") { route = "knowledge.check"; keyed(workspaceId); reply = { status: 200, body: checkKnowledgeImport(store, workspaceId, await readBody(req)) }; }
+          else if (suffix === "/knowledge/check" && method === "POST") { route = "knowledge.check"; keyed(workspaceId); const body = await readBody(req); keyed(workspaceId); reply = { status: 200, body: checkKnowledgeImport(store, workspaceId, body) }; }
           else if (suffix === "/knowledge/import" && method === "POST") {
             route = "knowledge.import"; keyed(workspaceId);
             const body = await readBody(req, MAX_IMPORT_BODY);
-            reply = store.transaction(() => idempotentMutation(store, workspaceId, req.headers["idempotency-key"],
-              { method, path: rawPath, body }, now,
-              () => ({ status: 200, body: importKnowledge(store, workspaceId, body, now) })));
+            reply = store.transaction(() => {
+              keyed(workspaceId);
+              return idempotentMutation(store, workspaceId, req.headers["idempotency-key"],
+                { method, path: rawPath, body }, now,
+                () => ({ status: 200, body: importKnowledge(store, workspaceId, body, now) }));
+            });
           }
           else if (suffix === "/key" && method === "GET") { route = "workspaces.key"; admin(); getWorkspace(store, workspaceId); reply = { status: 200, body: { key: getWorkspaceKey(store, workspaceId) } }; }
            else if (suffix === "" && method === "PATCH") { route = "workspaces.update"; admin(); reply = { status: 200, body: { workspace: updateWorkspace(store, workspaceId, await readBody(req)) } }; }
@@ -228,9 +235,14 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
               const body = await readBody(req, method === "PUT" ? MAX_DOCUMENT_BODY : MAX_BODY);
               if (method === "PUT" && typeof body.content !== "string") invalid("content must be a string");
               if (method === "PUT" && Buffer.byteLength(body.content as string) > 1024 * 1024) throw new ApiError(413, "too_large", "Document is too large");
-              reply = store.transaction(() => idempotentMutation(store, workspaceId, req.headers["idempotency-key"],
-                { method, path: rawPath, ifMatch: req.headers["if-match"], body }, now,
-                () => ({ status: 200, body: method === "DELETE" ? deleteDocument(store, { workspaceId, path, expectedVersion }) : writeDocument(store, { workspaceId, path, content: body.content as string, expectedVersion }) })));
+              reply = store.transaction(() => {
+                // The body read yields to other requests. Recheck authorization inside
+                // the write transaction, before replaying or creating an idempotent result.
+                keyed(workspaceId);
+                return idempotentMutation(store, workspaceId, req.headers["idempotency-key"],
+                  { method, path: rawPath, ifMatch: req.headers["if-match"], body }, now,
+                  () => ({ status: 200, body: method === "DELETE" ? deleteDocument(store, { workspaceId, path, expectedVersion }) : writeDocument(store, { workspaceId, path, content: body.content as string, expectedVersion }) }));
+              });
             }
           } else notFound();
           }

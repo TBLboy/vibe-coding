@@ -1,0 +1,2 @@
+Typecheck: PASS using installed TypeScript 5.8.3, @types/node 25.1.0
+Locked dependency verification: NOT RUN; npm ci --offline failed ENOTCACHED for undici-types 6.21.0.

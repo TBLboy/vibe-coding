@@ -93,13 +93,13 @@ test("source states derive correctly across the fixture matrix", async (t) => {
   assert.equal(sourceOf(view, f.ruleId).state, "unlocatable");
 
   // skill partial missing -> workspace_modified with filesMissing; all missing -> workspace_deleted.
-  const ref = await f.call(`${ws}/documents/.opencode/skill/demo/reference.md`, { token: f.key });
-  await f.call(`${ws}/documents/.opencode/skill/demo/reference.md`, { method: "DELETE", headers: { "if-match": String(ref.body.version) }, token: f.key });
+  const ref = await f.call(`${ws}/documents/.agents/skills/demo/reference.md`, { token: f.key });
+  await f.call(`${ws}/documents/.agents/skills/demo/reference.md`, { method: "DELETE", headers: { "if-match": String(ref.body.version) }, token: f.key });
   view = (await f.call(`${ws}/sources`, { token: f.key })).body;
   assert.equal(sourceOf(view, f.skillId).state, "workspace_modified");
   assert.equal(sourceOf(view, f.skillId).workspace.filesMissing, 1);
-  const skillDoc = await f.call(`${ws}/documents/.opencode/skill/demo/SKILL.md`, { token: f.key });
-  await f.call(`${ws}/documents/.opencode/skill/demo/SKILL.md`, { method: "DELETE", headers: { "if-match": String(skillDoc.body.version) }, token: f.key });
+  const skillDoc = await f.call(`${ws}/documents/.agents/skills/demo/SKILL.md`, { token: f.key });
+  await f.call(`${ws}/documents/.agents/skills/demo/SKILL.md`, { method: "DELETE", headers: { "if-match": String(skillDoc.body.version) }, token: f.key });
   view = (await f.call(`${ws}/sources`, { token: f.key })).body;
   assert.equal(sourceOf(view, f.skillId).state, "workspace_deleted");
 
@@ -358,14 +358,14 @@ test("T5 source diff/update/detach and workspace position changes honor confirma
   const skillKnowledgeV2 = await f.call(`/api/org/knowledge/${f.skillId}`);
   const skillUpdated = await f.call(`${ws}/sources/${skillSource.id}/update?confirm=overwrite_workspace_copy`, { method: "POST", body: { mode: "adopt_org", preconditions: { orgRevision: skillKnowledgeV2.body.knowledge.revision, orgHash: skillKnowledgeV2.body.knowledge.hash, documents: skillDiff.body.readVersions.documents } }, token: f.key });
   assert.equal(skillUpdated.status, 200, JSON.stringify(skillUpdated.body));
-  assert.equal((await f.call(`${ws}/documents/.opencode/skill/demo/extra.md`, { token: f.key })).body.content, "extra");
+  assert.equal((await f.call(`${ws}/documents/.agents/skills/demo/extra.md`, { token: f.key })).body.content, "extra");
   const skillRemoved = await f.call(`/api/org/knowledge/${f.skillId}`, { method: "PATCH", body: { files: [{ path: "SKILL.md", content: "# Skill v3" }, { path: "reference.md", content: "reference" }] }, headers: { "if-match": '"2"' } });
   assert.equal(skillRemoved.status, 200);
   const skillDiff2 = await f.call(`${ws}/sources/${skillSource.id}/diff`, { token: f.key });
   const skillKnowledgeV3 = await f.call(`/api/org/knowledge/${f.skillId}`);
   const skillUpdated2 = await f.call(`${ws}/sources/${skillSource.id}/update?confirm=overwrite_workspace_copy`, { method: "POST", body: { mode: "adopt_org", preconditions: { orgRevision: skillKnowledgeV3.body.knowledge.revision, orgHash: skillKnowledgeV3.body.knowledge.hash, documents: skillDiff2.body.readVersions.documents } }, token: f.key });
   assert.equal(skillUpdated2.status, 200, JSON.stringify(skillUpdated2.body));
-  assert.equal((await f.call(`${ws}/documents/.opencode/skill/demo/extra.md`, { token: f.key })).body.content, null);
+  assert.equal((await f.call(`${ws}/documents/.agents/skills/demo/extra.md`, { token: f.key })).body.content, null);
 
   // Missing rule anchors are a typed conflict and cause no workspace write.
   const ruleAgents = await f.call(`${ws}/documents/AGENTS.md`, { token: f.key });
@@ -451,7 +451,7 @@ test("skill diff applies the 2 MiB limit across all files", async (t) => {
   const knowledge = await f.call(`/api/org/knowledge/${f.skillId}`);
   const adopted = await f.call(`${ws}/sources/${source.id}/update?confirm=overwrite_workspace_copy`, { method: "POST", body: { mode: "adopt_org", preconditions: { orgRevision: knowledge.body.knowledge.revision, orgHash: knowledge.body.knowledge.hash, documents: firstDiff.body.readVersions.documents } }, token: f.key });
   assert.equal(adopted.status, 200, JSON.stringify(adopted.body));
-  const workspaceOnly = await f.call(`${ws}/documents/.opencode/skill/demo/workspace-only.md`, { method: "PUT", body: { content: "r".repeat(400_000) }, headers: { "if-match": "0" }, token: f.key });
+  const workspaceOnly = await f.call(`${ws}/documents/.agents/skills/demo/workspace-only.md`, { method: "PUT", body: { content: "r".repeat(400_000) }, headers: { "if-match": "0" }, token: f.key });
   assert.equal(workspaceOnly.status, 200);
   const diff = await f.call(`${ws}/sources/${source.id}/diff`, { token: f.key });
   assert.equal(diff.body.files.length, 3);

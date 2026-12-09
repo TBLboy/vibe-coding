@@ -57,7 +57,7 @@ test('workspace routes: connect, template changes, If-Match, tombstone, path rul
   assert.equal(clash.json.error.details.currentVersion, 1);
   const priv = await h.call(ws + '/documents/.vibe/.sync/x.json', key, { method: 'PUT', body: { content: 'x' }, headers: { 'if-match': '0' } });
   assert.equal(priv.status, 422);
-  const skill = await h.call(ws + '/documents/.opencode/skill/demo/SKILL.md', key, { method: 'PUT', body: { content: 'x' }, headers: { 'if-match': '0' } });
+  const skill = await h.call(ws + '/documents/.agents/skills/demo/SKILL.md', key, { method: 'PUT', body: { content: 'x' }, headers: { 'if-match': '0' } });
   assert.equal(skill.status, 200);
   const memory = await h.call(ws + '/documents/.opencode/memory/notes.md', key, { method: 'PUT', body: { content: 'x' }, headers: { 'if-match': '0' } });
   assert.equal(memory.status, 422);

@@ -77,7 +77,7 @@ test("create with three knowledge kinds: template first, rules aggregated, sourc
     ".vibe/docs/.gitkeep", ".vibe/framework/defects.md", ".vibe/lessons/README.md",
     ".vibe/progress.md", ".vibe/requirements/README.md", ".vibe/tasks/.gitkeep", "AGENTS.md",
   ]);
-  assert.deepEqual(paths.slice(7), [".vibe/docs/guide.md", ".opencode/skill/demo/SKILL.md", ".opencode/skill/demo/reference.md", "AGENTS.md"]);
+  assert.deepEqual(paths.slice(7), [".vibe/docs/guide.md", ".agents/skills/demo/SKILL.md", ".agents/skills/demo/reference.md", "AGENTS.md"]);
   // Duplicate rule body produced exactly one anchor (CFT-03).
   const agents = feed.at(-1).content as string;
   assert.equal(agents.split("<!-- vibe-rule: ").length - 1, 1);
@@ -90,7 +90,7 @@ test("create with three knowledge kinds: template first, rules aggregated, sourc
   const byKnowledge = new Map(sources.map((s) => [s.knowledge_id, s]));
   assert.equal(byKnowledge.get(f.ruleId).workspace_path, "AGENTS.md");
   assert.equal(byKnowledge.get(f.docId).workspace_path, ".vibe/docs/guide.md");
-  assert.equal(byKnowledge.get(f.skillId).workspace_path, ".opencode/skill/demo/");
+  assert.equal(byKnowledge.get(f.skillId).workspace_path, ".agents/skills/demo/");
   const baselineFiles = f.store.db.prepare("SELECT source_id,path FROM org_source_file ORDER BY path").all() as any[];
   assert.equal(baselineFiles.length, 4);
 });
@@ -121,7 +121,7 @@ test("selection conflicts return 409 with the full conflict list and zero writes
   assert.deepEqual(docs.body.error.details.conflicts, [{ type: "path_conflict", knowledgeId: "kn_doc2", path: ".vibe/docs/guide.md", existing: "selection" }]);
   const skills = await f.call("/api/workspaces", { method: "POST", body: { name: "A", orgNodeId: f.nodeId, knowledgeIds: [f.skillId, "kn_skill2"] } });
   assert.equal(skills.status, 409);
-  assert.deepEqual(skills.body.error.details.conflicts, [{ type: "path_conflict", knowledgeId: "kn_skill2", path: ".opencode/skill/demo/", existing: "selection" }]);
+  assert.deepEqual(skills.body.error.details.conflicts, [{ type: "path_conflict", knowledgeId: "kn_skill2", path: ".agents/skills/demo/", existing: "selection" }]);
   assert.equal((f.store.db.prepare("SELECT count(*) AS n FROM workspace").get() as any).n, 0);
   assert.equal((f.store.db.prepare("SELECT count(*) AS n FROM document").get() as any).n, 0);
   assert.equal((f.store.db.prepare("SELECT count(*) AS n FROM org_source").get() as any).n, 0);
@@ -204,7 +204,7 @@ test("preview returns template paths, targets and conflicts without writing", as
   assert.deepEqual(preview.body.conflicts, []);
   assert.deepEqual(preview.body.readVersions, { agentsVersion: 1, documents: [] });
   const paths = preview.body.targets.map((target: any) => target.path);
-  assert.deepEqual(paths, ["AGENTS.md", "AGENTS.md", ".vibe/docs/guide.md", ".opencode/skill/demo/SKILL.md", ".opencode/skill/demo/reference.md"]);
+  assert.deepEqual(paths, ["AGENTS.md", "AGENTS.md", ".vibe/docs/guide.md", ".agents/skills/demo/SKILL.md", ".agents/skills/demo/reference.md"]);
   assert.equal(preview.body.targets[0].version, 1);
   assert.equal((f.store.db.prepare("SELECT count(*) AS n FROM workspace").get() as any).n, 0);
   assert.equal((await f.call("/api/workspaces/preview", { method: "POST", body: { orgNodeId: f.nodeId, knowledgeIds: ["kn_foreign"] } })).body.error.code, "out_of_scope");

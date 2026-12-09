@@ -1,3 +1,4 @@
+import { PROJECT_SKILL_ROOT } from "../../shared/team-contracts/layout.ts";
 import { randomUUID } from "node:crypto";
 import type { TeamDatabase } from "../store/sqlite.ts";
 import { ApiError, invalid } from "../http/errors.ts";
@@ -78,12 +79,12 @@ export function computeCreateConflicts(items: SelectionItem[], templatePaths: st
     if (k.kind === "skill") {
       const folded = (k.slug ?? "").toLowerCase();
       if (slugs.has(folded)) {
-        conflicts.push({ type: "path_conflict", knowledgeId: k.id, path: `.opencode/skill/${k.slug}/`, existing: "selection" });
+        conflicts.push({ type: "path_conflict", knowledgeId: k.id, path: `${PROJECT_SKILL_ROOT}/${k.slug}/`, existing: "selection" });
         continue;
       }
       slugs.add(folded);
       for (const file of item.files) {
-        const path = `.opencode/skill/${k.slug}/${file.path}`;
+        const path = `${PROJECT_SKILL_ROOT}/${k.slug}/${file.path}`;
         if (templatePaths.some((t) => pathsCollide(t, path))) conflicts.push({ type: "path_conflict", knowledgeId: k.id, path, existing: "workspace" });
         for (const other of claimed) if (pathsCollide(other, path)) conflicts.push({ type: "path_conflict", knowledgeId: k.id, path, existing: "selection" });
         claimed.push(path);
@@ -107,7 +108,7 @@ export function computeCreateConflicts(items: SelectionItem[], templatePaths: st
 function sourceWorkspacePath(knowledge: KnowledgeInfo): string {
   if (knowledge.kind === "rule") return "AGENTS.md";
   if (knowledge.kind === "doc") return `.vibe/docs/${knowledge.fileName}`;
-  return `.opencode/skill/${knowledge.slug}/`;
+  return `${PROJECT_SKILL_ROOT}/${knowledge.slug}/`;
 }
 
 /** Records one active source plus its full baseline copy (A) for an imported/written knowledge. */
@@ -151,7 +152,7 @@ export function applySelection(store: TeamDatabase, workspaceId: string, items: 
       imported.push({ knowledgeId: item.knowledge.id, status: "imported" });
     } else {
       for (const file of item.files) {
-        const path = item.knowledge.kind === "doc" ? `.vibe/docs/${item.knowledge.fileName}` : `.opencode/skill/${item.knowledge.slug}/${file.path}`;
+        const path = item.knowledge.kind === "doc" ? `.vibe/docs/${item.knowledge.fileName}` : `${PROJECT_SKILL_ROOT}/${item.knowledge.slug}/${file.path}`;
         writeDocument(store, { workspaceId, path, content: file.content, expectedVersion: 0, now });
       }
       written.push(item);
@@ -191,7 +192,7 @@ export function previewWorkspaceCreation(store: TeamDatabase, body: Record<strin
   for (const item of items) {
     if (item.knowledge.kind === "rule") targets.push({ knowledgeId: item.knowledge.id, path: "AGENTS.md", version: 1 });
     else if (item.knowledge.kind === "doc") targets.push({ knowledgeId: item.knowledge.id, path: `.vibe/docs/${item.knowledge.fileName}`, version: 0 });
-    else for (const file of item.files) targets.push({ knowledgeId: item.knowledge.id, path: `.opencode/skill/${item.knowledge.slug}/${file.path}`, version: 0 });
+    else for (const file of item.files) targets.push({ knowledgeId: item.knowledge.id, path: `${PROJECT_SKILL_ROOT}/${item.knowledge.slug}/${file.path}`, version: 0 });
   }
   return { templatePaths, targets, conflicts, readVersions: { agentsVersion: 1, documents: [] } };
 }

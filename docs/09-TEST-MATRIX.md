@@ -56,7 +56,7 @@ Run `npm run test:core`.
 Branch scope (`feat/team-workspace-workbench`): server tests and the shared contract tests in `shared/team-contracts/`. Plugin-side sync tests and the real-server/two-client acceptance (T10) are not on this branch and are not yet written.
 
 - `shared/team-contracts/*.test.ts`: stable manifests/hashes, binding validation, change-feed contiguity; `contracts-sync.test.ts` fails when a shared file differs from `SHA256SUMS`.
-- `tests/workspace-paths.test.ts`: `AGENTS.md`, `.vibe/` paths, and the exact lower-case `.opencode/skill/` prefix are valid; `.vibe/.sync/` is rejected case-insensitively, while traversal, absolute and legacy layer paths are rejected.
+- `tests/workspace-paths.test.ts`: `AGENTS.md`, `.vibe/` paths, and the exact lower-case `.agents/skills/` prefix are valid; `.vibe/.sync/` is rejected case-insensitively, while traversal, absolute and legacy layer paths are rejected.
 - `tests/schema-v5.test.ts`: team tables are dropped; `document` keeps only the single-user columns; `workspace.type` exists.
 - `tests/schema-v7.test.ts` and `tests/org-api.test.ts`: v6→v7 additive organization schema migration preserves existing document rows; admin-only organization tree, ancestor and scope reads return stable ordering, omit soft-deleted nodes/knowledge, and reject missing/unknown identifiers.
 - `tests/anchors.test.ts` and `tests/org-knowledge.test.ts`: rule anchor locate/insert/replace/detach behavior covers CRLF, continuation lines, duplicate/malformed anchors and byte boundaries; admin organization node and skill/rule/doc knowledge CRUD covers idempotent create, revision preconditions, content hashes, soft delete and confirmation.
@@ -229,3 +229,7 @@ remains a separate gate, not implied by a green local suite.
 ## P2 — engineering capability evaluation
 
 The existing L1/L2 suite remains unchanged in scope. The installer regression also checks that the three new Skill references are copied byte-for-byte. `evaluations/test_p2_fixtures.py` exercises all six materialized L4 scenarios, fresh Git baselines, the dirty user-edit setup, seeded production bypass and destination rejection. `evaluations/cases.json` contains the six new criteria sets; see `evaluations/README.md` for preparation and independent evaluation. Local fixture checks are not L4 model execution. Real host and model acceptance remain separate release gates.
+
+## Workbench server automatic-sync readiness
+
+`tests/sync-concurrency.test.ts` uses real HTTP and isolated on-disk SQLite fixtures. It covers archive during upload, Key replacement during delete, connect after archive, reauthorization of all body-bearing workspace knowledge routes, concurrent clients using one workspace, optimistic version conflicts, tombstones, gapless pagination, workspace isolation and canonical Skill path enforcement. This is server acceptance, not real Codex desktop validation.

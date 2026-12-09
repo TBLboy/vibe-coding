@@ -1,9 +1,9 @@
 {
-  "name": "vibe-coding-v2-engineering-pack",
+  "name": "vibe-coding-workbench",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "A minimal, policy-driven Vibe Coding framework baseline for OpenCode V2.",
+  "description": "Host-neutral personal engineering record management and synchronization service.",
   "engines": {
     "node": ">=22.6.0"
   },
