@@ -11,14 +11,17 @@ test("Codex package manifests, Skill routing and version stay consistent", async
   const manifest = JSON.parse(await readFile(join(root, "codex-plugin", ".codex-plugin", "plugin.json"), "utf8"));
   const skill = await readFile(join(root, "codex-plugin", "skills", "vibe-coding", "SKILL.md"), "utf8");
   const cli = await readFile(join(root, "runtime", "codex", "cli.ts"), "utf8");
+  const hooks = await readFile(join(root, "codex-plugin", "hooks", "hooks.json"), "utf8");
 
   assert.equal(marketplace.name, "vibe-coding-local");
   assert.equal(marketplace.plugins[0].name, "vibe-coding");
   assert.equal(marketplace.plugins[0].source.path, "./codex-plugin");
   assert.equal(manifest.name, "vibe-coding");
-  assert.equal(manifest.version, "0.2.3");
+  assert.equal(manifest.version, "0.2.4");
   assert.match(skill, /^---\r?\nname: vibe-coding/m);
-  assert.match(cli, /const VERSION = "0\.2\.3"/);
+  assert.match(cli, /const VERSION = "0\.2\.4"/);
+  assert.match(hooks, /\$\{PLUGIN_ROOT\}\/dist\/runtime\/codex\/workbench\/hooks\.js/);
+  assert.doesNotMatch(hooks, /(?<!\{)\$PLUGIN_ROOT/);
   assert.ok(!skill.includes(".vibe/v3/"));
   assert.ok(!skill.includes("operationId"));
   assert.ok(!cli.includes("operationId"));
@@ -78,7 +81,7 @@ test("compiled installation is self-contained and excludes host-specific source"
     return JSON.parse(execFileSync(process.execPath, [script, group, action, "--input", input], { cwd: base, env, encoding: "utf8" }));
   };
   const version = JSON.parse(execFileSync(process.execPath, [script, "--version"], { cwd: base, env, encoding: "utf8" }));
-  assert.equal(version.version, "0.2.3");
+  assert.equal(version.version, "0.2.4");
   const prepared = await run("project", "prepare-init", { workspaceRoot: project });
   const initialized = await run("project", "apply-init", { workspaceRoot: project, previewToken: prepared.previewToken, userApproved: true });
   assert.equal(initialized.created.length, 7);

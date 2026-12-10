@@ -1,10 +1,15 @@
-# Vibe Coding for Codex — 0.2.3
+# Vibe Coding for Codex — 0.2.4
 
 One routing Skill, nine on-demand domain Skills, a deterministic CLI, and official Hooks for Workbench automatic sync. The plugin reuses the existing `.vibe/` memory, Task Schema, policy/state machine, evidence rules, and OpenCode Workbench binding/credentials. It does not create a second project identity, binding, or asset format.
 
-## What changed in 0.2.3
+## What changed in 0.2.4
 
-- Bound projects keep syncing between chats while their verified Codex host is running. The shared mirror protocol, credentials and hook declarations are unchanged.
+- Fixed Windows Hook execution by using the host-expanded `${PLUGIN_ROOT}` variable. The previous `$PLUGIN_ROOT` spelling caused every Workbench Hook to exit with code 1 before the plugin could register the host or start the daemon.
+- Bound projects keep syncing between chats while their verified Codex host is running.
+
+## Previous 0.2.3 behavior
+
+- Kept the daemon alive between chats while a verified Codex host remained attached.
 
 ## Previous 0.2.2 behavior
 

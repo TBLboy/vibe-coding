@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$PLUGIN_ROOT/dist/runtime/codex/workbench/hooks.js\""
+            "command": "node \"${PLUGIN_ROOT}/dist/runtime/codex/workbench/hooks.js\""
           }
         ]
       }
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$PLUGIN_ROOT/dist/runtime/codex/workbench/hooks.js\""
+            "command": "node \"${PLUGIN_ROOT}/dist/runtime/codex/workbench/hooks.js\""
           }
         ]
       }
@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$PLUGIN_ROOT/dist/runtime/codex/workbench/hooks.js\""
+            "command": "node \"${PLUGIN_ROOT}/dist/runtime/codex/workbench/hooks.js\""
           }
         ],
         "matcher": "Bash|apply_patch"
@@ -36,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$PLUGIN_ROOT/dist/runtime/codex/workbench/hooks.js\""
+            "command": "node \"${PLUGIN_ROOT}/dist/runtime/codex/workbench/hooks.js\""
           }
         ]
       }
@@ -46,7 +46,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$PLUGIN_ROOT/dist/runtime/codex/workbench/hooks.js\""
+            "command": "node \"${PLUGIN_ROOT}/dist/runtime/codex/workbench/hooks.js\""
           }
         ]
       }

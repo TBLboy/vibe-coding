@@ -4,7 +4,7 @@ import { applyProjectInit, inspectProject, prepareProjectInit } from "./project.
 import { applyReview, getTask, startTask, transitionTaskCli } from "./task.ts";
 import { workbenchHelp, workbenchOperation } from "./workbench/api.ts";
 
-const VERSION = "0.2.3";
+const VERSION = "0.2.4";
 
 function parseArgs(argv: string[]) {
   if (argv.includes("--version") || argv.includes("-v")) return { versionOnly: true } as const;
