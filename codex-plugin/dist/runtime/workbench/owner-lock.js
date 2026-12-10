@@ -79,6 +79,16 @@ async function publish(path, owner) {
     await mkdir(temp, { mode: 0o700 });
     try {
         await writeFile(join(temp, owner.token), JSON.stringify(owner), { flag: 'wx', mode: 0o600, flush: true });
+        // Windows rename may replace an existing empty regular file. Never publish
+        // over any pre-existing lock path; partial legacy files stay fail-closed.
+        try {
+            await lstat(path);
+            return false;
+        }
+        catch (e) {
+            if (!missing(e))
+                throw e;
+        }
         try {
             await rename(temp, path);
             return true;
@@ -120,12 +130,14 @@ export async function acquireOwnerLock(path, allowLegacy = true, now = Date.now(
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     const owner = { pid: process.pid, token: randomUUID(), startedAt: now, pidStartedAt: processStartIdentity(process.pid) };
     for (let i = 0; i < 8; i++) {
-        if (await publish(path, owner))
-            return owner;
-        const s = await lstat(path).catch(e => { if (missing(e))
+        const before = await lstat(path).catch(e => { if (missing(e))
             return null; throw e; });
-        if (!s)
+        if (!before) {
+            if (await publish(path, owner))
+                return owner;
             continue;
+        }
+        const s = before;
         const current = await readOwner(path);
         if (!current) {
             // Empty directory can only be left by an interrupted release; publish

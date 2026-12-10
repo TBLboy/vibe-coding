@@ -58,11 +58,14 @@ async function publish(path: string, owner: LockOwner): Promise<boolean> {
   await mkdir(temp, { mode: 0o700 });
   try {
     await writeFile(join(temp, owner.token), JSON.stringify(owner), { flag: 'wx', mode: 0o600, flush: true });
+    // Windows rename may replace an existing empty regular file. Never publish
+    // over any pre-existing lock path; partial legacy files stay fail-closed.
+    try { await lstat(path); return false; }
+    catch (e) { if (!missing(e)) throw e; }
     try { await rename(temp, path); return true; }
     catch (e) { if (occupied(e)) return false; throw e; }
   } finally { await rm(temp, { recursive: true, force: true }); }
 }
-
 /** Compatibility with a previous version's complete regular-file lock.
  * Serialize legacy-file recovery separately; unknown/partial legacy locks
  * are intentionally fail-closed. Stop old hosts before upgrading. */
@@ -84,9 +87,12 @@ export async function acquireOwnerLock(path: string, allowLegacy = true, now = D
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const owner: LockOwner = { pid: process.pid, token: randomUUID(), startedAt: now, pidStartedAt: processStartIdentity(process.pid) };
   for (let i = 0; i < 8; i++) {
-    if (await publish(path, owner)) return owner;
-    const s = await lstat(path).catch(e => { if (missing(e)) return null; throw e; });
-    if (!s) continue;
+    const before = await lstat(path).catch(e => { if (missing(e)) return null; throw e; });
+    if (!before) {
+      if (await publish(path, owner)) return owner;
+      continue;
+    }
+    const s = before;
     const current = await readOwner(path);
     if (!current) {
       // Empty directory can only be left by an interrupted release; publish
@@ -117,3 +123,5 @@ export async function releaseOwnerLock(path: string, token: string): Promise<boo
   if (s?.isFile() && !ownerAlive(owner)) return reclaimLegacy(path, token);
   return false;
 }
+
+

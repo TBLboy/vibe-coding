@@ -1,11 +1,16 @@
-# Vibe Coding for Codex — 0.2.4
+# Vibe Coding for Codex — 0.2.5
 
-One routing Skill, nine on-demand domain Skills, a deterministic CLI, and official Hooks for Workbench automatic sync. The plugin reuses the existing `.vibe/` memory, Task Schema, policy/state machine, evidence rules, and OpenCode Workbench binding/credentials. It does not create a second project identity, binding, or asset format.
+One routing Skill, nine on-demand domain Skills, a deterministic CLI, and a plugin-owned Workbench sync worker. The plugin reuses the existing `.vibe/` memory, Task Schema, policy/state machine, evidence rules, and OpenCode Workbench binding/credentials. It does not create a second project identity, binding, or asset format.
 
-## What changed in 0.2.4
+## What changed in 0.2.5
 
-- Fixed Windows Hook execution by using the host-expanded `${PLUGIN_ROOT}` variable. The previous `$PLUGIN_ROOT` spelling caused every Workbench Hook to exit with code 1 before the plugin could register the host or start the daemon.
-- Bound projects keep syncing between chats while their verified Codex host is running.
+- Workbench synchronization is now owned by the plugin worker, matching the OpenCode plugin behavior: 10-second periodic sync plus a 2-second file-change debounce.
+- Codex Hooks no longer start, schedule, register sessions for, or execute project-log sync.
+- The worker persists independently of chats, session records and the desktop window; disconnect, uninstall or plugin disable still stops it.
+
+## Previous 0.2.4 behavior
+
+- Fixed Windows Hook variable expansion and kept sync alive while a Codex host was attached.
 
 ## Previous 0.2.3 behavior
 
@@ -21,7 +26,7 @@ One routing Skill, nine on-demand domain Skills, a deterministic CLI, and offici
 ## Previous 0.2.1 behavior
 
 - The top-level `vibe-coding` Skill is only a router. The nine domains live under `skills/vibe-coding/references/<domain>/` with their own `SKILL.md`, `agents/openai.yaml` (`allow_implicit_invocation: false`), and detail references.
-- A bound project now performs automatic two-way Workbench sync through `SessionStart`/`UserPromptSubmit`/`PostToolUse`/`Stop`/`SessionEnd` Hooks and one detached daemon per project.
+- A bound project performs automatic two-way Workbench sync through one plugin-owned worker per project. The worker uses the same 10-second periodic cycle and 2-second file-change debounce as the OpenCode plugin; Codex Hooks are not part of synchronization.
 - Project-scoped Skills use the host-neutral `.agents/skills/` path shared with OpenCode; `.opencode/skill/` is not accepted as a public sync path.
 - Defaults: 10-second periodic sync, 2-second write debounce, bounded pre-prompt sync. Unbound projects make no Workbench requests.
 - Disconnect stops the project daemon before removing the device binding and Key. Manifest, conflicts, recovery files, and local `.vibe/` records remain.
@@ -36,7 +41,7 @@ codex plugin remove vibe-coding@vibe-coding-local
 codex plugin add vibe-coding@vibe-coding-local
 ```
 
-Removing the cached plugin does not delete project `.vibe/` records or Workbench state. Start a new Codex session after updating; if the host reports “Hooks need review”, inspect and trust the five Workbench Hooks once. Hook trust is bound to the installed plugin installation and changes to `hooks/hooks.json` require re-trust.
+Removing the cached plugin does not delete project `.vibe/` records or Workbench state. Install the new plugin version, then invoke Vibe once in a bound project so the plugin-owned worker can be restored.
 
 Node.js 22+ must be available.
 
@@ -71,13 +76,12 @@ ${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/vibe-worklog/<root-hash>/
 |---|---:|---|
 | `VIBE_WORKBENCH_SYNC_INTERVAL_MS` | `10000` | Periodic sync; `0` disables the periodic tick while keeping event triggers |
 | `VIBE_WORKBENCH_DEBOUNCE_MS` | `2000` | Write debounce |
-| `VIBE_WORKBENCH_PROMPT_SYNC_BUDGET_MS` | `1200` | UserPromptSubmit best-effort sync budget |
 
-After a project hook or an explicit connection inside Codex attaches a verified host, a bound project keeps syncing even with **zero chats**. Each root has one daemon, shared by all attached hosts. Losing the last verified host stops new transfers immediately at the next check; the daemon exits after 30 seconds unless a host reattaches. Disable, uninstall and disconnect also stop it. This is not an always-on system service.
+After an explicit connection, a bound project has one plugin-owned worker. It performs a startup sync, then a 10-second periodic sync and a 2-second debounce after managed file changes. It does not depend on chats, Hook session records or a live desktop window. Plugin disable, uninstall and disconnect stop it. This is not an OS login service; after a reboot the next Vibe CLI invocation restores the worker.
 
 Diagnostic overrides: `VIBE_WORKBENCH_DISABLE_DAEMON=1` suppresses daemon spawning (no continuous sync; for isolated tests), and `VIBE_WORKBENCH_CODEX_BIN` selects the Codex binary used for the official plugin-state check (default `codex`). The plugin root, name and marketplace are normally derived from the installed path; `VIBE_WORKBENCH_PLUGIN_ROOT`, `VIBE_WORKBENCH_PLUGIN_NAME` and `VIBE_WORKBENCH_MARKETPLACE` are test/alternate-install overrides.
 
-Hooks never inject planning, approval, or model context. A synchronization failure leaves local work available, uses the existing backoff, and is surfaced by `workbench status`/sync results. Authorization rejection or an archived workspace halts automatic sync rather than retrying blindly.
+The sync worker never injects planning, approval, or model context. A synchronization failure leaves local work available, uses the existing retry behavior, and is surfaced by `workbench status`/sync results. Authorization rejection or an archived workspace halts automatic sync rather than retrying blindly.
 
 ## Task and project operations
 
@@ -104,13 +108,15 @@ npm run typecheck:core
 npm run test:core
 ```
 
-`build:codex` compiles only the CLI and Hook import closures into self-contained JavaScript. The installed package contains no TypeScript, OpenCode adapter source, npm dependency, or second sync engine.
+`build:codex` compiles only the CLI and plugin-worker import closures into self-contained JavaScript. The installed package contains no TypeScript, OpenCode adapter source, npm dependency, or second sync engine.
 
 ## Known limits
 
-- The desktop UI Hook Review flow must be trusted once; a non-interactive `codex exec` silently skips untrusted Hooks. Changing `hooks/hooks.json` requires re-trust.
-- A desktop restart needs a project hook (or an explicit connect inside that host) to attach the project again. Merely starting the app does not discover all previously bound directories. Closing a chat, with or without a `SessionEnd` event, does not detach its host.
+- The worker is independent of individual Codex chats and Hooks. A project becomes active after `connect` or any Vibe CLI invocation; after a machine reboot, the next Vibe CLI invocation restores the worker. Closing a chat does not detach the project.
 - The current remote Workbench is reached through an SSH tunnel over plain HTTP; public TLS is not enabled.
 - No host secure Key input channel exists, so the protected temporary JSON path remains a known limitation.
-- Installed Hook and multi-session behavior are verified through the real CLI host; desktop UI close, disable/remove and re-trust remain a separate acceptance step on the installed desktop build.
+- Real-host acceptance must verify that the worker runs with all Hooks absent, survives chat close, is restored by the next Vibe CLI invocation, and stops on plugin disable or disconnect.
 - A newly created remote `engineering-dev` Workspace currently writes an older `AGENTS.md` template than this repository. The first connect can therefore report one template conflict until the server template is separately updated.
+
+
+

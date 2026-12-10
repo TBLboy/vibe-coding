@@ -17,6 +17,7 @@ const dist = join(pluginRoot, "dist");
 await rm(dist, { recursive: true, force: true });
 await rm(join(pluginRoot, "runtime"), { recursive: true, force: true });
 await rm(join(pluginRoot, "shared"), { recursive: true, force: true });
+await rm(join(pluginRoot, "hooks"), { recursive: true, force: true });
 execFileSync(process.execPath, [join(root, "node_modules", "typescript", "bin", "tsc"), "-p", join(root, "tsconfig.codex.build.json")], { cwd: root, stdio: "inherit" });
 await mkdir(join(dist, "runtime", "codex", "templates"), { recursive: true });
 await copyFile(join(root, "shared", "team-contracts", "templates", "engineering-dev.json"), join(dist, "runtime", "codex", "templates", "engineering-dev.json"));
@@ -25,3 +26,4 @@ await writeFile(join(pluginRoot, "scripts", "vibe.mjs"), '#!/usr/bin/env node\ni
 const version = JSON.parse(execFileSync(process.execPath, [join(pluginRoot, "scripts", "vibe.mjs"), "--version"], { encoding: "utf8" }));
 if (version.version !== manifest.version) throw new Error("Compiled CLI version mismatch");
 process.stdout.write(JSON.stringify({ ok: true, pluginRoot, version: manifest.version, compiledJavaScript: true }) + "\n");
+

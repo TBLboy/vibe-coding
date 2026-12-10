@@ -2,13 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
-import { once } from "node:events";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadDeviceBinding, loadKey, saveDeviceBinding, saveKey, stateDir } from "../runtime/workbench/device-state.ts";
 import { loadBinding } from "../runtime/workbench/binding.ts";
 import {
-  activityMtime,
   configPluginState,
   daemonStatus,
   detectHostInfo,
@@ -20,14 +18,10 @@ import {
   registerSession,
   startDaemon,
   stopDaemon,
-  touchActivity,
   unregisterSession,
-  urgentMtime,
-  type HostInfo,
 } from "../runtime/codex/workbench/control.ts";
 import { beginDisconnect, codexSyncPaths, disconnectRequested, endDisconnect, resolveProjectRoot } from "../runtime/codex/workbench/paths.ts";
 import { releaseDaemonLock, runDaemon, type SyncEngine } from "../runtime/codex/workbench/daemon.ts";
-import { dispatchHook } from "../runtime/codex/workbench/hooks.ts";
 import { readLastResult, type SyncSummary } from "../runtime/codex/workbench/status.ts";
 import { workbenchOperation } from "../runtime/codex/workbench/api.ts";
 
@@ -58,15 +52,6 @@ function envFor(f: Pick<Fixture, "config" | "pluginRoot">, extra: Record<string,
     VIBE_WORKBENCH_PLUGIN_NAME: "vibe-coding",
     VIBE_WORKBENCH_MARKETPLACE: "test-market",
     ...extra,
-  };
-}
-
-function testHost(): HostInfo {
-  return {
-    pid: process.pid,
-    startedAt: processStartToken(process.pid),
-    command: processCommand(process.pid),
-    verified: true,
   };
 }
 
@@ -104,8 +89,13 @@ test("P08: project root resolution is shared for subdirectories, worktrees, syml
   assert.equal(await resolveProjectRoot(worktreeNested), canonicalProject);
 
   const link = join(base, "project-link");
-  await symlink(project, link, "dir");
-  assert.equal(await resolveProjectRoot(join(link, "a", "b")), canonicalProject);
+  try {
+    await symlink(project, link, "dir");
+    assert.equal(await resolveProjectRoot(join(link, "a", "b")), canonicalProject);
+  } catch (error) {
+    // Windows without Developer Mode cannot create symlinks.
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+  }
 
   const empty = join(base, "empty");
   await mkdir(empty);
@@ -137,45 +127,30 @@ test("P02/P06: sessions are idempotent and unverified, stale or reused hosts are
   assert.deepEqual((await listSessions(f.project, env)).map(item => item.sessionId), ["two"]);
 });
 
-test("P01: two chats ending before the first tick do not end the project; only the last host exit does", async (t) => {
+test("P01: the plugin worker stays alive without Codex session or host records", async (t) => {
   const f = await fixture(t);
   const env = envFor(f);
   await bind(f.project, env);
-  const hosts = await Promise.all(["one", "two"].map(async (sessionId) => {
-    const child = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
-    const exited = once(child, "exit");
-    const stop = async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await exited; };
-    t.after(stop);
-    const startedAt = processStartToken(child.pid!);
-    assert.ok(startedAt);
-    const host = { pid: child.pid!, verified: true, startedAt, command: null };
-    await dispatchHook({ hook_event_name: "SessionStart", session_id: sessionId, cwd: f.project }, { env, host, manageDaemon: false });
-    await dispatchHook({ hook_event_name: "SessionEnd", session_id: sessionId, cwd: f.project }, { env, manageDaemon: false });
-    return stop;
-  }));
-  assert.equal((await listSessions(f.project, env)).length, 0);
-  assert.equal(await liveHostCount(f.project, env), 2);
 
   let clock = 0;
   const attempts: number[] = [];
   await runDaemon({
-    root: f.project, env, isPluginEnabled: async () => true, now: () => clock,
+    root: f.project,
+    env,
+    isPluginEnabled: async () => true,
+    now: () => clock,
     mirror: { async sync() { attempts.push(clock); return summary(attempts.length); } },
-    sleep: async () => {
-      clock += 10_000;
-      if (clock === 10_000) await hosts[0]!();
-      if (clock === 1_000_000) await hosts[1]!();
-    },
-    intervalMs: 10_000, maxTicks: 110,
+    sleep: async () => { clock += 1_000; },
+    tickMs: 1,
+    intervalMs: 10_000,
+    maxTicks: 3,
+    watcher: false,
   });
-  assert.equal(attempts.length, 100);
-  assert.equal(attempts.at(-1), 990_000, "no transfers during the hostless grace");
-  assert.equal(clock, 1_030_000);
-  assert.equal(await liveHostCount(f.project, env), 0);
-  assert.match(await readFile(codexSyncPaths(f.project, env).log, "utf8"), /reason=no-live-project-host/);
-  assert.equal(await daemonStatus(f.project, env), null);
-});
 
+  assert.equal(attempts.length, 1, "the worker performs its startup sync without a live Codex host");
+  assert.equal(await liveHostCount(f.project, env), 0);
+  assert.doesNotMatch(await readFile(codexSyncPaths(f.project, env).log, "utf8"), /no-live-project-host/);
+});
 test("host discovery prefers the desktop to its short-lived children, without matching shell arguments", () => {
   const inspect = (exes: string[]) => (pid: number) => exes[pid - 2]
     ? { pid, ppid: pid - 1, startedAt: String(pid), executable: exes[pid - 2]! } : null;
@@ -367,84 +342,71 @@ test("P04: disconnect marker blocks restarts, and disconnect clears credentials 
   assert.equal(await loadKey(dir), null);
   assert.equal(await disconnectRequested(f.project), false);
 
-  let syncs = 0;
-  await dispatchHook(
-    { hook_event_name: "UserPromptSubmit", session_id: "after-disconnect", cwd: f.project },
-    { host: testHost(), env, manageDaemon: false, mirror: { async sync() { syncs++; return summary(1); } } },
-  );
-  assert.equal(syncs, 0, "an unbound project must not make a new sync request");
-});
+  });
 
-test("P02/P06/P07: hooks register before binding, repair the session, and ignore read-only tools", async (t) => {
-  const f = await fixture(t);
-  const env = envFor(f);
-  let syncs = 0;
-  const mirror: SyncEngine = { async sync() { syncs++; return summary(1); } };
-
-  await dispatchHook({ hook_event_name: "SessionStart", session_id: "s1", cwd: f.project }, { host: testHost(), env, manageDaemon: false });
-  assert.deepEqual((await listSessions(f.project, env)).map(item => item.sessionId), ["s1"], "registration happens before binding");
-
-  await bind(f.project, env);
-  assert.equal(await activityMtime(f.project, env), null);
-  await dispatchHook({ hook_event_name: "PostToolUse", session_id: "s1", cwd: f.project, tool_name: "Read" }, { host: testHost(), env, manageDaemon: false });
-  assert.equal(await activityMtime(f.project, env), null, "a read-only tool must not touch write activity");
-
-  await dispatchHook({ hook_event_name: "PostToolUse", session_id: "s1", cwd: f.project, tool_name: "apply_patch" }, { host: testHost(), env, manageDaemon: false });
-  const afterPatch = await activityMtime(f.project, env);
-  assert.ok(afterPatch !== null, "apply_patch must touch write activity");
-
-  await new Promise(resolve => setTimeout(resolve, 25));
-  await dispatchHook({ hook_event_name: "PostToolUse", session_id: "s1", cwd: f.project, tool_name: "Bash" }, { host: testHost(), env, manageDaemon: false });
-  assert.ok((await activityMtime(f.project, env))! > afterPatch!, "Bash must touch write activity too");
-
-  await dispatchHook({ hook_event_name: "UserPromptSubmit", session_id: "s1", cwd: f.project }, { host: testHost(), env, manageDaemon: false, mirror });
-  assert.equal(syncs, 1);
-  assert.equal((await listSessions(f.project, env)).length, 1);
-
-  const unverifiedHost: HostInfo = { ...testHost(), verified: false };
-  await dispatchHook({ hook_event_name: "SessionStart", session_id: "fake", cwd: f.project }, { host: unverifiedHost, env, manageDaemon: false });
-  assert.equal((await listSessions(f.project, env)).some(item => item.sessionId === "fake"), false, "unverified hosts may not create sessions");
-
-  await dispatchHook({ hook_event_name: "SessionStart", session_id: "s2", cwd: f.project }, { host: testHost(), env, manageDaemon: false });
-  await dispatchHook({ hook_event_name: "SessionEnd", session_id: "s1", cwd: f.project }, { env, manageDaemon: false });
-  assert.deepEqual((await listSessions(f.project, env)).map(item => item.sessionId), ["s2"]);
-});
-
-test("P07: write activity syncs only after the two-second debounce; periodic sync remains the fallback", async (t) => {
+test("P07: file changes sync after the two-second debounce; periodic sync remains the fallback", async (t) => {
   const f = await fixture(t);
   const env = envFor(f);
   await bind(f.project, env);
-  await registerSession(f.project, { sessionId: "debounce", hostPid: process.pid, hostStartedAt: processStartToken(process.pid), hostVerified: true, cwd: f.project }, env);
 
   let clock = 0;
   let calls = 0;
-  let touched = false;
-  const mirror: SyncEngine = { async sync() { calls++; return summary(calls, clock); } };
+  let notify: ((at?: number) => void) | undefined;
+  const watcher = {
+    state: "active" as const,
+    start() {},
+    close() {},
+  };
   await runDaemon({
     root: f.project,
     env,
-    mirror,
+    mirror: { async sync() { calls++; return summary(calls, clock); } },
     isPluginEnabled: async () => true,
     now: () => clock,
+    watcherFactory: (onChange) => { notify = onChange; return watcher; },
     sleep: async () => {
       clock += 1_000;
-      if (!touched) {
-        touched = true;
-        await touchActivity(f.project, env);
-        const at = new Date(clock);
-        await utimes(codexSyncPaths(f.project, env).activity, at, at);
-      }
+      if (clock === 1_000) notify?.(clock);
     },
     tickMs: 1,
     intervalMs: 0,
     debounceMs: 2_000,
-    maxTicks: 6,
+    maxTicks: 5,
   });
-  assert.equal(calls, 1, "only the debounced write should trigger");
-  const last = await readLastResult(f.project, env);
-  assert.equal(last?.trigger, "debounced-write");
-});
 
+  assert.equal(calls, 2, "startup plus one debounced file-change sync");
+  const last = await readLastResult(f.project, env);
+  assert.equal(last?.trigger, "file-change");
+});
+test("P07b: the real filesystem watcher triggers a debounced worker sync", async (t) => {
+  const f = await fixture(t);
+  const env = envFor(f);
+  await bind(f.project, env);
+
+  let calls = 0;
+  const daemon = runDaemon({
+    root: f.project,
+    env,
+    mirror: { async sync() { calls++; return summary(calls); } },
+    isPluginEnabled: async () => true,
+    tickMs: 50,
+    intervalMs: 0,
+    debounceMs: 200,
+    maxTicks: 40,
+  });
+
+  const startupDeadline = Date.now() + 3_000;
+  while (calls < 1 && Date.now() < startupDeadline) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(calls, 1, "startup sync must complete before the change is written");
+  await writeFile(join(f.project, ".vibe", "progress.md"), "# changed\n", "utf8");
+  const deadline = Date.now() + 3_000;
+  while (calls < 2 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+  await daemon;
+
+  assert.ok(calls >= 2, "startup and real file-change syncs must both run");
+  const last = await readLastResult(f.project, env);
+  assert.equal(last?.trigger, "file-change");
+});
 test("P05: plugin state is fail-closed for disabled, unreadable and uninstalled configurations", async (t) => {
   const f = await fixture(t);
   const name = "vibe-coding";
@@ -520,3 +482,10 @@ test("P04: stopDaemon confirms a live stub process is gone and removes its owned
   assert.equal(await readFile(paths.daemonLock, "utf8").then(() => true).catch(() => false), false);
   assert.equal(await readFile(paths.daemon, "utf8").then(() => true).catch(() => false), false);
 });
+
+
+
+
+
+
+

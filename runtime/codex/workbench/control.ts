@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { lstat, readFile, readdir, realpath, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { readOwner, releaseOwnerLock, ownerAlive } from "../../workbench/owner-lock.ts";
@@ -59,7 +60,7 @@ export function processCommand(pid: number): string | null {
   if (process.platform === "win32") return processInfo(pid)?.executable ?? null;
   try {
     return execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
-      encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000,
+      encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000, windowsHide: true,
     }).trim() || null;
   } catch { return null; }
 }
@@ -253,10 +254,18 @@ function pluginName(env: NodeJS.ProcessEnv): string {
   return env.VIBE_WORKBENCH_PLUGIN_NAME || "vibe-coding";
 }
 
-function pluginRoot(env: NodeJS.ProcessEnv): string | null {
-  return env.VIBE_WORKBENCH_PLUGIN_ROOT || env.PLUGIN_ROOT || null;
+function derivedPluginRoot(): string | null {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const parent = resolve(here, "../../../..");
+  const sourcePlugin = join(parent, "codex-plugin");
+  if (existsSync(join(sourcePlugin, ".codex-plugin", "plugin.json"))) return sourcePlugin;
+  if (existsSync(join(parent, ".codex-plugin", "plugin.json"))) return parent;
+  return null;
 }
 
+function pluginRoot(env: NodeJS.ProcessEnv): string | null {
+  return env.VIBE_WORKBENCH_PLUGIN_ROOT || env.PLUGIN_ROOT || derivedPluginRoot();
+}
 /** Derive the marketplace from the installed cache path: plugins/cache/<marketplace>/<plugin>/<version>. */
 export function pluginMarketplace(env: NodeJS.ProcessEnv = process.env): string | null {
   if (env.VIBE_WORKBENCH_MARKETPLACE) return env.VIBE_WORKBENCH_MARKETPLACE;
@@ -328,6 +337,8 @@ export function configPluginState(config: string, name: string, marketplace: str
 
 export interface PluginEnabledOptions {
   runPluginList?: (bin: string, args: string[], env: NodeJS.ProcessEnv) => string;
+  /** Prefer the local Codex config to avoid spawning a CLI on every worker tick. */
+  preferConfig?: boolean;
 }
 
 function officialPluginState(env: NodeJS.ProcessEnv, name: string, marketplace: string | null, options: PluginEnabledOptions): "enabled" | "disabled" | "unknown" {
@@ -336,7 +347,7 @@ function officialPluginState(env: NodeJS.ProcessEnv, name: string, marketplace: 
   try {
     const raw = options.runPluginList
       ? options.runPluginList(bin, args, env)
-      : execFileSync(bin, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5_000, env });
+      : execFileSync(bin, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5_000, env, windowsHide: true });
     const parsed = JSON.parse(raw) as { installed?: Array<Record<string, unknown>> };
     const entries = Array.isArray(parsed.installed) ? parsed.installed : [];
     const matches = entries.filter(entry => typeof entry.pluginId === "string" && entry.pluginId.startsWith(`${name}@`));
@@ -369,6 +380,10 @@ export async function pluginEnabled(env: NodeJS.ProcessEnv = process.env, option
   }
   const name = pluginName(env);
   const marketplace = pluginMarketplace(env);
+  if (options.preferConfig) {
+    const config = await configPluginStateFromEnv(env);
+    if (config !== "unknown") return config === "enabled";
+  }
   const official = officialPluginState(env, name, marketplace, options);
   if (official !== "unknown") return official === "enabled";
   const config = await configPluginStateFromEnv(env);
@@ -398,20 +413,29 @@ function daemonPath(): string {
   return source.endsWith(".ts") ? source.replace(/control\.ts$/u, "daemon.ts") : source.replace(/control\.js$/u, "daemon.js");
 }
 
-export async function startDaemon(root: string, options: { env?: NodeJS.ProcessEnv; daemonPath?: string; now?: number; runPluginList?: PluginEnabledOptions["runPluginList"] } = {}): Promise<DaemonStartResult> {
+export interface DaemonStartOptions {
+  env?: NodeJS.ProcessEnv;
+  daemonPath?: string;
+  now?: number;
+  runPluginList?: PluginEnabledOptions["runPluginList"];
+}
+
+export async function startDaemon(root: string, options: DaemonStartOptions = {}): Promise<DaemonStartResult> {
   const baseEnv = options.env ?? process.env;
+  const resolvedPluginRoot = pluginRoot(baseEnv);
   const env: NodeJS.ProcessEnv = {
     ...baseEnv,
-    VIBE_WORKBENCH_PLUGIN_ROOT: baseEnv.VIBE_WORKBENCH_PLUGIN_ROOT ?? baseEnv.PLUGIN_ROOT,
+    VIBE_WORKBENCH_PLUGIN_ROOT: baseEnv.VIBE_WORKBENCH_PLUGIN_ROOT ?? resolvedPluginRoot ?? undefined,
   };
   const realRoot = await realpath(root).catch(() => root);
   if (env.VIBE_WORKBENCH_DISABLE_DAEMON === "1") return { started: false, pid: null, reason: "disabled_by_test" };
   if (await disconnectRequested(realRoot, env)) return { started: false, pid: null, reason: "disconnecting" };
   if (!await loadBinding(realRoot, env)) return { started: false, pid: null, reason: "not_bound" };
-  if (!await pluginEnabled(env, { runPluginList: options.runPluginList })) return { started: false, pid: null, reason: "disabled" };
+
   const paths = codexSyncPaths(realRoot, env);
   await ensurePrivateDir(paths.dir);
 
+  // Fast idempotent path: a live plugin worker already owns this project.
   const lock = await readDaemonLock(paths.daemonLock);
   if (lock && daemonProcessAlive(lock.owner.pid, lock.owner.pidStartedAt)) {
     return { started: false, pid: lock.owner.pid, reason: "running" };
@@ -421,6 +445,10 @@ export async function startDaemon(root: string, options: { env?: NodeJS.ProcessE
     return { started: false, pid: prior.pid, reason: "running" };
   }
 
+  if (!await pluginEnabled(env, { runPluginList: options.runPluginList })) {
+    return { started: false, pid: null, reason: "disabled" };
+  }
+
   const script = options.daemonPath ?? daemonPath();
   const args = script.endsWith(".ts")
     ? ["--experimental-strip-types", script, "--root", realRoot]
@@ -428,12 +456,17 @@ export async function startDaemon(root: string, options: { env?: NodeJS.ProcessE
   const child = spawn(process.execPath, args, {
     detached: true,
     stdio: "ignore",
+    windowsHide: true,
     env: { ...env, VIBE_WORKBENCH_DAEMON: "1", VIBE_WORKBENCH_ROOT: realRoot },
   });
   child.unref();
   return { started: true, pid: child.pid ?? null, reason: "started" };
 }
 
+/** Plugin-owned idempotent lifecycle entry used by every Vibe CLI invocation. */
+export async function ensureWorker(root: string, options: DaemonStartOptions = {}): Promise<DaemonStartResult> {
+  return startDaemon(root, options);
+}
 export interface StopDaemonOptions {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
@@ -506,3 +539,9 @@ export async function stopDaemon(root: string, options: StopDaemonOptions = {}):
 export async function daemonStatus(root: string, env: NodeJS.ProcessEnv = process.env): Promise<DaemonState | null> {
   return readDaemonState(await realpath(root).catch(() => root), env);
 }
+
+
+
+
+
+

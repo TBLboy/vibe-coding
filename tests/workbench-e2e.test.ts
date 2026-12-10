@@ -66,16 +66,11 @@ test('two devices converge through a real Workbench: sync, conflict, delete', { 
   // Fresh Codex project (no local template) binds through the bundled CLI,
   // downloads the authoritative remote template, and shares its real binding.
   const fresh=join(base,'fresh-codex');await mkdir(fresh);
-  const { dispatchHook } = await import('../runtime/codex/workbench/hooks.ts');
-  const { listSessions, processStartToken, processCommand, startDaemon, stopDaemon } = await import('../runtime/codex/workbench/control.ts');
+  const { startDaemon, stopDaemon } = await import('../runtime/codex/workbench/control.ts');
   const { runDaemon } = await import('../runtime/codex/workbench/daemon.ts');
   const { execFileSync } = await import('node:child_process');
   const env={...process.env,VIBE_WORKBENCH_DISABLE_DAEMON:'1'};
-  const host={pid:process.pid,startedAt:processStartToken(process.pid),command:processCommand(process.pid),verified:true};
-  await dispatchHook({hook_event_name:'SessionStart',session_id:'fresh-codex',cwd:fresh},{host,env,manageDaemon:false});
-  assert.equal((await listSessions(await realpath(fresh),env)).length,1);
-  assert.equal(existsSync(join(fresh,'.vibe')),false);
-  const input=join(base,'fresh-input.json');await writeFile(input,JSON.stringify({workspaceRoot:fresh,serverUrl,key}),{mode:0o600});
+  assert.equal(existsSync(join(fresh,'.vibe')),false);  const input=join(base,'fresh-input.json');await writeFile(input,JSON.stringify({workspaceRoot:fresh,serverUrl,key}),{mode:0o600});
   const cli=resolve(import.meta.dirname,'../codex-plugin/scripts/vibe.mjs');
   const bound=JSON.parse(execFileSync(process.execPath,[cli,'workbench','connect','--input',input],{env,encoding:'utf8'}));
   assert.equal(bound.ok,true);assert.equal(bound.sync.ok,true);
@@ -90,7 +85,7 @@ test('two devices converge through a real Workbench: sync, conflict, delete', { 
   assert.equal(await observer.read('.vibe/docs/fresh-auto.md'),'automatic fresh bind\n');
 
   // Start the shipped JS daemon with isolated plugin authorization and state.
-  // Neither receiver-side sync() calls nor later hooks may deliver these edits.
+  // Neither receiver-side sync() calls nor Hook events may deliver these edits.
   const codeHome = join(base, 'codex-home');
   await mkdir(codeHome);
   await writeFile(join(codeHome, 'config.toml'), '[plugins."vibe-coding@fixture"]\nenabled = true\n');
@@ -100,9 +95,9 @@ test('two devices converge through a real Workbench: sync, conflict, delete', { 
   const script = resolve(daemonEnv.VIBE_WORKBENCH_PLUGIN_ROOT, 'dist/runtime/codex/workbench/daemon.js');
   assert.equal((await startDaemon(fresh, { env: daemonEnv, daemonPath: script })).started, true);
   try {
-    await dispatchHook({ hook_event_name: 'SessionEnd', session_id: 'fresh-codex', cwd: fresh }, { env: daemonEnv });
-    assert.deepEqual(await listSessions(fresh, daemonEnv), []);
-    await new Promise(resolve => setTimeout(resolve, 32_000));
+    // The worker no longer depends on a live Hook session. Give it time to
+    // establish its watch loop, then verify transfer with no chat attached.
+    await new Promise(resolve => setTimeout(resolve, 2_000));
     await observer.write('.vibe/docs/idle-in.md', 'from peer after last chat\n');
     assert.equal((await observer.mirror.sync(true)).ok, true);
     await writeFile(join(fresh, '.vibe/docs/idle-out.md'), 'from idle Codex\n');
@@ -229,3 +224,5 @@ test('two devices converge through a real Workbench: sync, conflict, delete', { 
   assert.equal(out.includes(key), false);
   assert.equal(out.includes(ADMIN), false);
 });
+
+

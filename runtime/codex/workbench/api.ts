@@ -7,7 +7,7 @@ import { TeamMirror } from "../../workbench/mirror.ts";
 import { TeamError } from "../../workbench/client.ts";
 import { listConflicts } from "../../workbench/conflicts.ts";
 import { boundStateDir } from "../../workbench/device-state.ts";
-import { daemonStatus, detectHostInfo, rememberProjectHost, startDaemon, stopDaemon } from "./control.ts";
+import { daemonStatus, ensureWorker, stopDaemon } from "./control.ts";
 import { beginDisconnect, clearDisconnect, endDisconnect, resolveProjectRoot } from "./paths.ts";
 import { readLastResult, writeLastResult, type SyncSummary } from "./status.ts";
 
@@ -66,6 +66,9 @@ async function statusOperation(workspaceRoot: unknown) {
   const root = await canonicalRoot(workspaceRoot);
   const binding = await loadBinding(root);
   if (!binding) return { bound: false, root, daemon: await daemonStatus(root) };
+  // Same lifecycle contract as the OpenCode plugin: a bound project with an
+  // enabled plugin self-heals its background worker when Vibe is invoked.
+  try { await ensureWorker(root); } catch { /* status remains readable */ }
   const mirror = new TeamMirror(root);
   let inspected: Awaited<ReturnType<TeamMirror["inspect"]>> | null = null;
   let busy = false;
@@ -116,9 +119,7 @@ async function connectOperation(input: Record<string, unknown>) {
   const sync = await mapResult(root, "connect", await mirror.sync(true, undefined, 10_000));
   // A stale disconnect marker must not block a new explicit connection.
   await clearDisconnect(root);
-  const host = detectHostInfo();
-  if (host) await rememberProjectHost(root, host, process.env);
-  await startDaemon(root);
+  await ensureWorker(root);
   return { ...result, sync };
 }
 
@@ -126,6 +127,7 @@ async function syncOperation(input: Record<string, unknown>) {
   const root = await canonicalRoot(input.workspaceRoot);
   if (!await loadBinding(root)) throw new VibeCliError("NOT_BOUND", "This project is not bound to a Workbench workspace", 3);
   const result = await new TeamMirror(root, { budgetMs: 10_000 }).sync(true, undefined, 10_000);
+  try { await ensureWorker(root); } catch { /* manual sync result remains authoritative */ }
   return { root, sync: await mapResult(root, "manual", result) };
 }
 
@@ -208,3 +210,4 @@ export function workbenchHelp(): string {
     "Never place a Key in .vibe/, a Task, source, logs, or terminal output.",
   ].join("\n");
 }
+

@@ -3,7 +3,9 @@ import { VibeCliError, errorMessage } from "./errors.js";
 import { applyProjectInit, inspectProject, prepareProjectInit } from "./project.js";
 import { applyReview, getTask, startTask, transitionTaskCli } from "./task.js";
 import { workbenchHelp, workbenchOperation } from "./workbench/api.js";
-const VERSION = "0.2.4";
+import { ensureWorker } from "./workbench/control.js";
+import { resolveProjectRoot } from "./workbench/paths.js";
+const VERSION = "0.2.5";
 function parseArgs(argv) {
     if (argv.includes("--version") || argv.includes("-v"))
         return { versionOnly: true };
@@ -46,6 +48,16 @@ export async function main(argv) {
         }
         command = parsed.command;
         const input = await readInput(parsed.inputPath);
+        if (command !== "workbench.disconnect" && typeof input.workspaceRoot === "string") {
+            // Codex has no in-process plugin host. Every Vibe CLI invocation is the
+            // equivalent lifecycle entry that keeps the plugin-owned worker alive.
+            try {
+                const root = await resolveProjectRoot(input.workspaceRoot, true);
+                if (root)
+                    await ensureWorker(root);
+            }
+            catch { /* lifecycle recovery is best effort and never blocks the command */ }
+        }
         switch (command) {
             case "project.inspect": {
                 const result = await inspectProject(String(input.workspaceRoot ?? ""));

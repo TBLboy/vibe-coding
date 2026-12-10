@@ -6,7 +6,7 @@ import { TeamMirror } from "../../workbench/mirror.js";
 import { TeamError } from "../../workbench/client.js";
 import { listConflicts } from "../../workbench/conflicts.js";
 import { boundStateDir } from "../../workbench/device-state.js";
-import { daemonStatus, detectHostInfo, rememberProjectHost, startDaemon, stopDaemon } from "./control.js";
+import { daemonStatus, ensureWorker, stopDaemon } from "./control.js";
 import { beginDisconnect, clearDisconnect, endDisconnect, resolveProjectRoot } from "./paths.js";
 import { readLastResult, writeLastResult } from "./status.js";
 const RESOLUTIONS = ["keep_remote", "keep_local", "merged", "accept_delete", "keep_modified"];
@@ -68,6 +68,12 @@ async function statusOperation(workspaceRoot) {
     const binding = await loadBinding(root);
     if (!binding)
         return { bound: false, root, daemon: await daemonStatus(root) };
+    // Same lifecycle contract as the OpenCode plugin: a bound project with an
+    // enabled plugin self-heals its background worker when Vibe is invoked.
+    try {
+        await ensureWorker(root);
+    }
+    catch { /* status remains readable */ }
     const mirror = new TeamMirror(root);
     let inspected = null;
     let busy = false;
@@ -138,10 +144,7 @@ async function connectOperation(input) {
     const sync = await mapResult(root, "connect", await mirror.sync(true, undefined, 10_000));
     // A stale disconnect marker must not block a new explicit connection.
     await clearDisconnect(root);
-    const host = detectHostInfo();
-    if (host)
-        await rememberProjectHost(root, host, process.env);
-    await startDaemon(root);
+    await ensureWorker(root);
     return { ...result, sync };
 }
 async function syncOperation(input) {
@@ -149,6 +152,10 @@ async function syncOperation(input) {
     if (!await loadBinding(root))
         throw new VibeCliError("NOT_BOUND", "This project is not bound to a Workbench workspace", 3);
     const result = await new TeamMirror(root, { budgetMs: 10_000 }).sync(true, undefined, 10_000);
+    try {
+        await ensureWorker(root);
+    }
+    catch { /* manual sync result remains authoritative */ }
     return { root, sync: await mapResult(root, "manual", result) };
 }
 async function conflictsOperation(input) {

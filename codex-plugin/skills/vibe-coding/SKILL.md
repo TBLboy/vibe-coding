@@ -76,4 +76,5 @@ The reviewer must inspect only: no builds/tests, arbitrary shell, network effect
 
 ## Native First
 
-Do not add host intervention unrelated to the core workflow: do not intercept Codex context, planning, or permissions, and do not require a fixed set of stages. The plugin may use official extension mechanisms for the core Workbench automatic-sync capability: plugin Hooks register session activity and a per-project background sync daemon performs the 10-second cycle and 2-second debounce. If the plugin is disabled or removed, the project's code, Git history, and `.vibe/` records remain usable with ordinary Codex.
+Do not add host intervention unrelated to the core workflow: do not intercept Codex context, planning, or permissions, and do not require a fixed set of stages. The plugin-owned Workbench worker performs the same automatic-sync behavior as OpenCode: a 10-second periodic cycle and a 2-second file-change debounce. Hooks do not start, schedule, or execute project-log sync. If the plugin is disabled or removed, the project's code, Git history, and `.vibe/` records remain usable with ordinary Codex.
+

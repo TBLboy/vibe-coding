@@ -25,7 +25,7 @@ Codex adaptation of the OpenCode `a-workspace-connect` Skill. Read this for proj
 
 ## Sync and conflicts
 
-- Automatic sync runs while the Codex plugin is active: normally every 10 seconds, with a 2-second debounce after a project-log write. Do not call `workbench sync` repeatedly.
+- The plugin-owned worker runs normally every 10 seconds and applies a 2-second debounce after managed file changes. It is independent of chats and Hooks. Do not call `workbench sync` repeatedly.
 - Use `workbench status` for status. Use `workbench sync` only for an explicit user request or a necessary immediate fallback, not as polling.
 - Initial reconciliation: equal content is already in sync; local-only files upload; remote-only files download; different content at the same path preserves the local version privately and applies the remote version. Skipped files are warnings, not deletions or conflicts.
 - Resolve only with the user's decision and exact path: `keep_remote`, `keep_local`, `merged` (requires content), `accept_delete`, or `keep_modified`. `keep_local`/`keep_modified` uses the saved conflict copy, not necessarily the latest local edit.
@@ -43,4 +43,7 @@ Codex adaptation of the OpenCode `a-workspace-connect` Skill. Read this for proj
 
 - The CLI entry point is `node <plugin-root>/scripts/vibe.mjs workbench <operation> --input <json>`; the six operations are `connect`, `status`, `sync`, `conflicts`, `resolve`, and `disconnect`.
 - Binding, credentials, and sync state are shared with OpenCode at `~/.config/opencode/vibe-worklog/<hash>/`. Do not create a Codex-only binding directory.
-- There is no host `/reload` step. A fresh project registers verified session facts before it is bound, without contacting Workbench. An authorized connect triggers first sync and starts the daemon. If first sync fails after binding, status, retry, or disconnect still operate on that canonical root; no local template is silently substituted.
+- There is no host `/reload` step. An authorized connect triggers the first sync and starts the plugin-owned worker. Every later Vibe CLI invocation is an idempotent worker recovery point. If first sync fails after binding, status, retry, or disconnect still operate on that canonical root; no local template is silently substituted.
+
+
+

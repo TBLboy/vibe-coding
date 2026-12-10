@@ -9,7 +9,7 @@
   },
   "include": [
     "runtime/codex/cli.ts",
-    "runtime/codex/workbench/daemon.ts",
-    "runtime/codex/workbench/hooks.ts"
+    "runtime/codex/workbench/daemon.ts"
   ]
 }
+

@@ -11,17 +11,15 @@ test("Codex package manifests, Skill routing and version stay consistent", async
   const manifest = JSON.parse(await readFile(join(root, "codex-plugin", ".codex-plugin", "plugin.json"), "utf8"));
   const skill = await readFile(join(root, "codex-plugin", "skills", "vibe-coding", "SKILL.md"), "utf8");
   const cli = await readFile(join(root, "runtime", "codex", "cli.ts"), "utf8");
-  const hooks = await readFile(join(root, "codex-plugin", "hooks", "hooks.json"), "utf8");
 
   assert.equal(marketplace.name, "vibe-coding-local");
   assert.equal(marketplace.plugins[0].name, "vibe-coding");
   assert.equal(marketplace.plugins[0].source.path, "./codex-plugin");
   assert.equal(manifest.name, "vibe-coding");
-  assert.equal(manifest.version, "0.2.4");
+  assert.equal(manifest.version, "0.2.5");
   assert.match(skill, /^---\r?\nname: vibe-coding/m);
-  assert.match(cli, /const VERSION = "0\.2\.4"/);
-  assert.match(hooks, /\$\{PLUGIN_ROOT\}\/dist\/runtime\/codex\/workbench\/hooks\.js/);
-  assert.doesNotMatch(hooks, /(?<!\{)\$PLUGIN_ROOT/);
+  assert.match(cli, /const VERSION = "0\.2\.5"/);
+  assert.equal(manifest.hooks, undefined);
   assert.ok(!skill.includes(".vibe/v3/"));
   assert.ok(!skill.includes("operationId"));
   assert.ok(!cli.includes("operationId"));
@@ -59,10 +57,11 @@ test("compiled installation is self-contained and excludes host-specific source"
   await mkdir(project);
   const files = (await readdir(plugin, { recursive: true })).map(path => path.replaceAll("\\", "/"));
   assert.ok(files.includes("dist/runtime/core/policy.js"));
-  assert.ok(files.includes("dist/runtime/codex/workbench/hooks.js"));
+  assert.ok(files.includes("dist/runtime/codex/workbench/file-watcher.js"));
   assert.ok(files.includes("dist/runtime/codex/workbench/daemon.js"));
   assert.ok(files.includes("dist/runtime/workbench/mirror.js"));
-  assert.ok(files.includes("hooks/hooks.json"));
+  assert.ok(!files.includes("hooks/hooks.json"));
+  assert.ok(!files.includes("dist/runtime/codex/workbench/hooks.js"));
   assert.ok(!files.some(path => /(?:^|\/)(?:opencode|node_modules|mode\.js|roles\.js|session-memory\.js|review-authorization\.js|memory-policy\.js)(?:\/|$)|\.ts$/i.test(path)));
   const compiledLayout = await readFile(join(plugin, "dist", "shared", "team-contracts", "layout.js"), "utf8");
   const compiledScan = await readFile(join(plugin, "dist", "runtime", "workbench", "scan.js"), "utf8");
@@ -81,7 +80,7 @@ test("compiled installation is self-contained and excludes host-specific source"
     return JSON.parse(execFileSync(process.execPath, [script, group, action, "--input", input], { cwd: base, env, encoding: "utf8" }));
   };
   const version = JSON.parse(execFileSync(process.execPath, [script, "--version"], { cwd: base, env, encoding: "utf8" }));
-  assert.equal(version.version, "0.2.4");
+  assert.equal(version.version, "0.2.5");
   const prepared = await run("project", "prepare-init", { workspaceRoot: project });
   const initialized = await run("project", "apply-init", { workspaceRoot: project, previewToken: prepared.previewToken, userApproved: true });
   assert.equal(initialized.created.length, 7);
@@ -96,3 +95,4 @@ test("compiled installation is self-contained and excludes host-specific source"
   assert.equal(status.ok, true);
   assert.equal(status.bound, false);
 });
+

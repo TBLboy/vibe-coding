@@ -20,6 +20,9 @@ export interface LastResult extends SyncSummary {
 
 export interface DaemonState {
   schemaVersion: 1;
+  manager?: "plugin";
+  workerState?: "running" | "stopping";
+  watcherState?: "active" | "degraded" | "disabled" | "closed";
   token: string;
   pid: number;
   /** Process start time; prevents a reused PID from being treated as the daemon. */
@@ -69,3 +72,4 @@ export async function readDaemonState(root: string, env: NodeJS.ProcessEnv = pro
   if (!value || value.schemaVersion !== 1 || value.root !== root) return null;
   return value;
 }
+

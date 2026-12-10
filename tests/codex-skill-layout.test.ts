@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { access, readFile, readdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -94,7 +94,8 @@ test("installed router is closed over core methods; outer OpenCode Skills and sp
     assert.doesNotMatch(content, /vibe_task_control\(|vibe-engineering-spec|vibe-design|vibe-build|vibe_set_session_mode/);
     for (const target of links(content)) {
       const next = resolve(dirname(file), target);
-      assert.ok(next.startsWith(skillRoot + "/"), `link escapes installed Skill: ${file}: ${target}`);
+      const inside = relative(skillRoot, next);
+      assert.ok(inside && !inside.startsWith("..") && !isAbsolute(inside), `link escapes installed Skill: ${file}: ${target}`);
       assert.ok(await exists(next), `broken installed reference: ${file}: ${target}`);
       if (next.endsWith(".md")) await walk(next);
     }
@@ -114,3 +115,4 @@ test("installed router is closed over core methods; outer OpenCode Skills and sp
   }
   for (const file of visited) assert.doesNotMatch(file, /(?:paper-reading|ui-design|source-code-tutoring|scenario-product-walkthrough|web-research-tooling|skill-authoring)(?:\/|\.md$)/i);
 });
+
