@@ -96,6 +96,7 @@ export function codexSyncPaths(realRoot, env = process.env) {
     return {
         dir,
         sessions: join(dir, "sessions"),
+        hosts: join(dir, "hosts"),
         activity: join(dir, "activity"),
         urgent: join(dir, "urgent"),
         daemon: join(dir, "daemon.json"),

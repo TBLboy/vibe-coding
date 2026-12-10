@@ -7,7 +7,7 @@ import { TeamMirror } from "../../workbench/mirror.ts";
 import { TeamError } from "../../workbench/client.ts";
 import { listConflicts } from "../../workbench/conflicts.ts";
 import { boundStateDir } from "../../workbench/device-state.ts";
-import { daemonStatus, startDaemon, stopDaemon } from "./control.ts";
+import { daemonStatus, detectHostInfo, rememberProjectHost, startDaemon, stopDaemon } from "./control.ts";
 import { beginDisconnect, clearDisconnect, endDisconnect, resolveProjectRoot } from "./paths.ts";
 import { readLastResult, writeLastResult, type SyncSummary } from "./status.ts";
 
@@ -116,6 +116,8 @@ async function connectOperation(input: Record<string, unknown>) {
   const sync = await mapResult(root, "connect", await mirror.sync(true, undefined, 10_000));
   // A stale disconnect marker must not block a new explicit connection.
   await clearDisconnect(root);
+  const host = detectHostInfo();
+  if (host) await rememberProjectHost(root, host, process.env);
   await startDaemon(root);
   return { ...result, sync };
 }

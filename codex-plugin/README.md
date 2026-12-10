@@ -1,8 +1,12 @@
-# Vibe Coding for Codex — 0.2.2
+# Vibe Coding for Codex — 0.2.3
 
 One routing Skill, nine on-demand domain Skills, a deterministic CLI, and official Hooks for Workbench automatic sync. The plugin reuses the existing `.vibe/` memory, Task Schema, policy/state machine, evidence rules, and OpenCode Workbench binding/credentials. It does not create a second project identity, binding, or asset format.
 
-## What changed in 0.2.2
+## What changed in 0.2.3
+
+- Bound projects keep syncing between chats while their verified Codex host is running. The shared mirror protocol, credentials and hook declarations are unchanged.
+
+## Previous 0.2.2 behavior
 
 - Fresh authorized remote connection works before `.vibe/` exists. The first sync downloads the remote records; offline initialization remains an explicit alternative.
 - The shared operation lock and daemon lock use generation-specific ownership, recover confirmed dead owners, and preserve ambiguous legacy locks rather than guessing from age. Stop both hosts and old daemons before updating both client implementations; no shared assets or binding migration is required.
@@ -54,7 +58,7 @@ Binding, credentials, manifest, conflicts, and recovery state are shared with Op
 ${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/vibe-worklog/<root-hash>/
 ```
 
-`codex-sync/` inside that directory only contains Codex session scheduling, daemon log, and the last result; it is not part of the synced project.
+`codex-sync/` inside that directory only contains Codex project-host and session scheduling, daemon log, and the last result; it is not part of the synced project.
 
 ## Automatic-sync environment
 
@@ -64,7 +68,7 @@ ${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/vibe-worklog/<root-hash>/
 | `VIBE_WORKBENCH_DEBOUNCE_MS` | `2000` | Write debounce |
 | `VIBE_WORKBENCH_PROMPT_SYNC_BUDGET_MS` | `1200` | UserPromptSubmit best-effort sync budget |
 
-A live session is never stopped because the user is idle. After the last registered session ends, the daemon exits after a fixed 30-second grace. Host-process loss, plugin disable/uninstall, and disconnect also stop it.
+After a project hook or an explicit connection inside Codex attaches a verified host, a bound project keeps syncing even with **zero chats**. Each root has one daemon, shared by all attached hosts. Losing the last verified host stops new transfers immediately at the next check; the daemon exits after 30 seconds unless a host reattaches. Disable, uninstall and disconnect also stop it. This is not an always-on system service.
 
 Diagnostic overrides: `VIBE_WORKBENCH_DISABLE_DAEMON=1` suppresses daemon spawning (no continuous sync; for isolated tests), and `VIBE_WORKBENCH_CODEX_BIN` selects the Codex binary used for the official plugin-state check (default `codex`). The plugin root, name and marketplace are normally derived from the installed path; `VIBE_WORKBENCH_PLUGIN_ROOT`, `VIBE_WORKBENCH_PLUGIN_NAME` and `VIBE_WORKBENCH_MARKETPLACE` are test/alternate-install overrides.
 
@@ -100,7 +104,7 @@ npm run test:core
 ## Known limits
 
 - The desktop UI Hook Review flow must be trusted once; a non-interactive `codex exec` silently skips untrusted Hooks. Changing `hooks/hooks.json` requires re-trust.
-- Desktop `SessionEnd` delivery is host-build dependent. When the host emits it (or the host process exits), the daemon cleans the last session and exits after 30 seconds. If a build keeps the same app-server alive without `SessionEnd`, the session registry can remain until plugin disable, uninstall, or disconnect; this must be checked on the installed desktop build.
+- A desktop restart needs a project hook (or an explicit connect inside that host) to attach the project again. Merely starting the app does not discover all previously bound directories. Closing a chat, with or without a `SessionEnd` event, does not detach its host.
 - The current remote Workbench is reached through an SSH tunnel over plain HTTP; public TLS is not enabled.
 - No host secure Key input channel exists, so the protected temporary JSON path remains a known limitation.
 - Installed Hook and multi-session behavior are verified through the real CLI host; desktop UI close, disable/remove and re-trust remain a separate acceptance step on the installed desktop build.

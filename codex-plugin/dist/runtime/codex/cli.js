@@ -3,7 +3,7 @@ import { VibeCliError, errorMessage } from "./errors.js";
 import { applyProjectInit, inspectProject, prepareProjectInit } from "./project.js";
 import { applyReview, getTask, startTask, transitionTaskCli } from "./task.js";
 import { workbenchHelp, workbenchOperation } from "./workbench/api.js";
-const VERSION = "0.2.2";
+const VERSION = "0.2.3";
 function parseArgs(argv) {
     if (argv.includes("--version") || argv.includes("-v"))
         return { versionOnly: true };

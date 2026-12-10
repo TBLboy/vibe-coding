@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { once } from "node:events";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadDeviceBinding, loadKey, saveDeviceBinding, saveKey, stateDir } from "../runtime/workbench/device-state.ts";
@@ -10,6 +11,8 @@ import {
   activityMtime,
   configPluginState,
   daemonStatus,
+  detectHostInfo,
+  liveHostCount,
   listSessions,
   pluginEnabled,
   processCommand,
@@ -134,57 +137,59 @@ test("P02/P06: sessions are idempotent and unverified, stale or reused hosts are
   assert.deepEqual((await listSessions(f.project, env)).map(item => item.sessionId), ["two"]);
 });
 
-test("P01: a live session keeps syncing beyond fifteen minutes; the last empty session ends after the grace", async (t) => {
+test("P01: two chats ending before the first tick do not end the project; only the last host exit does", async (t) => {
   const f = await fixture(t);
   const env = envFor(f);
   await bind(f.project, env);
-  await registerSession(f.project, { sessionId: "live", hostPid: process.pid, hostVerified: true, cwd: f.project }, env);
+  const hosts = await Promise.all(["one", "two"].map(async (sessionId) => {
+    const child = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
+    const exited = once(child, "exit");
+    const stop = async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await exited; };
+    t.after(stop);
+    const startedAt = processStartToken(child.pid!);
+    assert.ok(startedAt);
+    const host = { pid: child.pid!, verified: true, startedAt, command: null };
+    await dispatchHook({ hook_event_name: "SessionStart", session_id: sessionId, cwd: f.project }, { env, host, manageDaemon: false });
+    await dispatchHook({ hook_event_name: "SessionEnd", session_id: sessionId, cwd: f.project }, { env, manageDaemon: false });
+    return stop;
+  }));
+  assert.equal((await listSessions(f.project, env)).length, 0);
+  assert.equal(await liveHostCount(f.project, env), 2);
 
   let clock = 0;
-  let calls = 0;
-  const mirror: SyncEngine = { async sync() { calls++; return summary(calls, clock); } };
+  const attempts: number[] = [];
   await runDaemon({
-    root: f.project,
-    env,
-    mirror,
-    isPluginEnabled: async () => true,
-    now: () => clock,
-    sleep: async () => { clock += 10_000; },
-    tickMs: 1,
-    intervalMs: 10_000,
-    debounceMs: 2_000,
-    maxTicks: 100,
+    root: f.project, env, isPluginEnabled: async () => true, now: () => clock,
+    mirror: { async sync() { attempts.push(clock); return summary(attempts.length); } },
+    sleep: async () => {
+      clock += 10_000;
+      if (clock === 10_000) await hosts[0]!();
+      if (clock === 1_000_000) await hosts[1]!();
+    },
+    intervalMs: 10_000, maxTicks: 110,
   });
-  assert.equal(calls, 100, "sixteen simulated minutes must not stop a live session");
-  assert.equal((await listSessions(f.project, env)).length, 1);
-
-  await unregisterSession(f.project, "live", env);
-  clock = 0;
-  calls = 0;
-  let sleeps = 0;
-  await runDaemon({
-    root: f.project,
-    env,
-    mirror,
-    isPluginEnabled: async () => true,
-    now: () => clock,
-    sleep: async () => { sleeps++; clock += 10_000; },
-    tickMs: 1,
-    intervalMs: 10_000,
-    debounceMs: 2_000,
-    emptyTimeoutMs: 30_000,
-    maxTicks: 10,
-  });
-  assert.equal(calls, 3, "the last session may keep syncing during the thirty-second grace");
-  assert.equal(sleeps, 3, "the daemon exits after the grace instead of running for the maximum tick count");
+  assert.equal(attempts.length, 100);
+  assert.equal(attempts.at(-1), 990_000, "no transfers during the hostless grace");
+  assert.equal(clock, 1_030_000);
+  assert.equal(await liveHostCount(f.project, env), 0);
+  assert.match(await readFile(codexSyncPaths(f.project, env).log, "utf8"), /reason=no-live-project-host/);
   assert.equal(await daemonStatus(f.project, env), null);
+});
+
+test("host discovery prefers the desktop to its short-lived children, without matching shell arguments", () => {
+  const inspect = (exes: string[]) => (pid: number) => exes[pid - 2]
+    ? { pid, ppid: pid - 1, startedAt: String(pid), executable: exes[pid - 2]! } : null;
+  assert.equal(detectHostInfo(4, inspect(["/Applications/ChatGPT.app/Contents/MacOS/ChatGPT", "/usr/bin/codex", "/bin/sh"]))?.pid, 2);
+  assert.equal(detectHostInfo(4, inspect(["Codex.exe", "codex.exe", "node.exe"]))?.pid, 2);
+  assert.equal(detectHostInfo(3, inspect(["/usr/bin/codex", "/bin/bash"]))?.pid, 2);
+  assert.equal(detectHostInfo(2, inspect(["/bin/bash"])), null);
 });
 
 test("P05: daemon fails closed when the plugin is disabled or unknown, and stops after a later disable", async (t) => {
   const f = await fixture(t);
   const env = envFor(f);
   await bind(f.project, env);
-  await registerSession(f.project, { sessionId: "plugin", hostPid: process.pid, hostVerified: true, cwd: f.project }, env);
+  await registerSession(f.project, { sessionId: "plugin", hostPid: process.pid, hostStartedAt: processStartToken(process.pid), hostVerified: true, cwd: f.project }, env);
 
   let calls = 0;
   const mirror: SyncEngine = { async sync() { calls++; return summary(calls); } };
@@ -211,7 +216,7 @@ test("P03: one live daemon, safe partial-lock recovery and stale-lock reclamatio
   const f = await fixture(t);
   const env = envFor(f);
   await bind(f.project, env);
-  await registerSession(f.project, { sessionId: "lock", hostPid: process.pid, hostVerified: true, cwd: f.project }, env);
+  await registerSession(f.project, { sessionId: "lock", hostPid: process.pid, hostStartedAt: processStartToken(process.pid), hostVerified: true, cwd: f.project }, env);
 
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -409,7 +414,7 @@ test("P07: write activity syncs only after the two-second debounce; periodic syn
   const f = await fixture(t);
   const env = envFor(f);
   await bind(f.project, env);
-  await registerSession(f.project, { sessionId: "debounce", hostPid: process.pid, hostVerified: true, cwd: f.project }, env);
+  await registerSession(f.project, { sessionId: "debounce", hostPid: process.pid, hostStartedAt: processStartToken(process.pid), hostVerified: true, cwd: f.project }, env);
 
   let clock = 0;
   let calls = 0;
@@ -476,7 +481,7 @@ test("P05: plugin state is fail-closed for disabled, unreadable and uninstalled 
 test("unbound daemon performs no sync and no binding lookup side effects", async (t) => {
   const f = await fixture(t);
   const env = envFor(f);
-  await registerSession(f.project, { sessionId: "unbound", hostPid: process.pid, hostVerified: true, cwd: f.project }, env);
+  await registerSession(f.project, { sessionId: "unbound", hostPid: process.pid, hostStartedAt: processStartToken(process.pid), hostVerified: true, cwd: f.project }, env);
   let calls = 0;
   await runDaemon({
     root: f.project,

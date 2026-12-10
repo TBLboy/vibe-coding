@@ -1,10 +1,10 @@
 import { appendFile } from "node:fs/promises";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { loadBinding } from "../../workbench/binding.ts";
 import { TeamMirror } from "../../workbench/mirror.ts";
-import { listSessions, pluginEnabled, urgentMtime, activityMtime } from "./control.ts";
+import { liveHostCount, restoreProjectHosts, startDaemon, pluginEnabled, urgentMtime, activityMtime } from "./control.ts";
 import { codexSyncPaths, disconnectRequested, ensurePrivateDir, envInt, readJsonFile, removeFile, writeJsonFile } from "./paths.ts";
 import { acquireOwnerLock, readOwner, releaseOwnerLock } from "../../workbench/owner-lock.ts";
 import type { DaemonState, SyncSummary } from "./status.ts";
@@ -23,7 +23,7 @@ export interface DaemonOptions {
   debounceMs?: number;
   /** @deprecated Kept for call-site compatibility. A live session is never stopped by user idle time. */
   idleTimeoutMs?: number;
-  /** Empty-session grace before shutdown. Fixed product default is 30 seconds. */
+  /** Time to allow a new project host to attach after all known hosts are gone. No transfers during grace. */
   emptyTimeoutMs?: number;
   maxTicks?: number;
   mirror?: SyncEngine;
@@ -111,7 +111,8 @@ export async function runDaemon(options: DaemonOptions): Promise<void> {
   let lastPeriodic = startedAt - intervalMs;
   let lastActivitySeen = (await activityMtime(root, env)) ?? startedAt;
   let lastUrgentSeen = (await urgentMtime(root, env)) ?? startedAt;
-  let emptySince: number | null = null;
+  let noHostSince: number | null = null;
+  let stopReason = "tick-limit";
   let lastResult: SyncSummary | null = null;
   let lastAttemptAt: number | null = null;
   let lastSuccessAt: number | null = null;
@@ -120,7 +121,7 @@ export async function runDaemon(options: DaemonOptions): Promise<void> {
   let currentAbort: AbortController | null = null;
 
   const stop = (): void => { stopped = true; currentAbort?.abort(); };
-  const onSignal = (): void => { stop(); };
+  const onSignal = (): void => { stopReason = "signal"; stop(); };
   process.once("SIGTERM", onSignal);
   process.once("SIGINT", onSignal);
 
@@ -131,11 +132,12 @@ export async function runDaemon(options: DaemonOptions): Promise<void> {
       lastAttemptAt: null, lastSuccessAt: null, lastTrigger: null, lastError: null, halted: null,
       cursor: 0, pending: 0, conflicts: 0, warnings: [],
     });
+    await restoreProjectHosts(root, env);
     while (!stopped && (options.maxTicks === undefined || ticks < options.maxTicks)) {
       ticks++;
       const now = nowFn();
-      if (await disconnectRequested(root, env)) stopped = true;
-      const sessions = await listSessions(root, env);
+      if (await disconnectRequested(root, env)) { stopReason = "disconnect"; break; }
+      const hosts = await liveHostCount(root, env);
       let bound = false;
       try { bound = Boolean(await loadBinding(root, env)); }
       catch (error) { await log(root, env, `binding-unreadable ${String(error)}`); }
@@ -146,29 +148,22 @@ export async function runDaemon(options: DaemonOptions): Promise<void> {
         catch { pluginOk = false; }
         lastPluginCheck = now;
       }
-      const safeToRun = pluginOk && bound;
-      if (!pluginOk) stopped = true;
-      if (!bound) stopped = true;
-
-      const activityDuringEmpty: boolean = emptySince !== null &&
-        ((activity ?? 0) > emptySince || (urgent ?? 0) > emptySince);
+      if (!pluginOk) { stopReason = "plugin-disabled-or-unavailable"; break; }
+      if (!bound) { stopReason = "unbound-or-unreadable"; break; }
+      if (hosts === 0) {
+        noHostSince ??= now;
+        if (now - noHostSince >= emptyTimeoutMs) { stopReason = "no-live-project-host"; break; }
+        await sleep(Math.max(1, tickMs));
+        continue;
+      }
+      noHostSince = null;
       const decision = chooseTrigger(now, {
         intervalMs, debounceMs, lastPeriodic, lastActivitySeen, lastUrgentSeen, activity, urgent,
       });
       lastPeriodic = decision.lastPeriodic;
       lastActivitySeen = decision.lastActivitySeen;
       lastUrgentSeen = decision.lastUrgentSeen;
-      if (sessions.length === 0) {
-        emptySince = emptySince === null || activityDuringEmpty ? now : emptySince;
-      } else {
-        emptySince = null;
-      }
-      // A live session is valid indefinitely. User idle time is not a lifecycle
-      // signal; only an empty session set may expire after the product grace.
-      const emptyExpired = sessions.length === 0 && emptySince !== null && now - emptySince >= emptyTimeoutMs;
-      if (emptyExpired) stopped = true;
-
-      if (safeToRun && decision.trigger && !stopped) {
+      if (decision.trigger && !stopped) {
         lastTrigger = decision.trigger;
         lastAttemptAt = now;
         currentAbort = new AbortController();
@@ -194,11 +189,18 @@ export async function runDaemon(options: DaemonOptions): Promise<void> {
       await writeDaemonState(root, env, state);
       if (!stopped) await sleep(Math.max(1, tickMs));
     }
+  } catch (error) {
+    stopReason = "error";
+    await log(root, env, `loop-failed pid=${process.pid}: ${String(error)}`);
+    throw error;
   } finally {
     process.removeListener("SIGTERM", onSignal);
     process.removeListener("SIGINT", onSignal);
-    await log(root, env, `stop pid=${process.pid}`);
+    await log(root, env, `stop pid=${process.pid} reason=${stopReason}`);
     await releaseDaemonLock(root, env, token);
+    // Close the handoff race: a new host may have registered and found our
+    // old lock between the final host scan and lock release.
+    if (stopReason === "no-live-project-host" && await liveHostCount(root, env)) await startDaemon(root, { env });
     options.onStop?.();
   }
 }

@@ -16,9 +16,9 @@ test("Codex package manifests, Skill routing and version stay consistent", async
   assert.equal(marketplace.plugins[0].name, "vibe-coding");
   assert.equal(marketplace.plugins[0].source.path, "./codex-plugin");
   assert.equal(manifest.name, "vibe-coding");
-  assert.equal(manifest.version, "0.2.2");
+  assert.equal(manifest.version, "0.2.3");
   assert.match(skill, /^---\r?\nname: vibe-coding/m);
-  assert.match(cli, /const VERSION = "0\.2\.2"/);
+  assert.match(cli, /const VERSION = "0\.2\.3"/);
   assert.ok(!skill.includes(".vibe/v3/"));
   assert.ok(!skill.includes("operationId"));
   assert.ok(!cli.includes("operationId"));
@@ -78,7 +78,7 @@ test("compiled installation is self-contained and excludes host-specific source"
     return JSON.parse(execFileSync(process.execPath, [script, group, action, "--input", input], { cwd: base, env, encoding: "utf8" }));
   };
   const version = JSON.parse(execFileSync(process.execPath, [script, "--version"], { cwd: base, env, encoding: "utf8" }));
-  assert.equal(version.version, "0.2.2");
+  assert.equal(version.version, "0.2.3");
   const prepared = await run("project", "prepare-init", { workspaceRoot: project });
   const initialized = await run("project", "apply-init", { workspaceRoot: project, previewToken: prepared.previewToken, userApproved: true });
   assert.equal(initialized.created.length, 7);

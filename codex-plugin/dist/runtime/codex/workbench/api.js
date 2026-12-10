@@ -6,7 +6,7 @@ import { TeamMirror } from "../../workbench/mirror.js";
 import { TeamError } from "../../workbench/client.js";
 import { listConflicts } from "../../workbench/conflicts.js";
 import { boundStateDir } from "../../workbench/device-state.js";
-import { daemonStatus, startDaemon, stopDaemon } from "./control.js";
+import { daemonStatus, detectHostInfo, rememberProjectHost, startDaemon, stopDaemon } from "./control.js";
 import { beginDisconnect, clearDisconnect, endDisconnect, resolveProjectRoot } from "./paths.js";
 import { readLastResult, writeLastResult } from "./status.js";
 const RESOLUTIONS = ["keep_remote", "keep_local", "merged", "accept_delete", "keep_modified"];
@@ -138,6 +138,9 @@ async function connectOperation(input) {
     const sync = await mapResult(root, "connect", await mirror.sync(true, undefined, 10_000));
     // A stale disconnect marker must not block a new explicit connection.
     await clearDisconnect(root);
+    const host = detectHostInfo();
+    if (host)
+        await rememberProjectHost(root, host, process.env);
     await startDaemon(root);
     return { ...result, sync };
 }

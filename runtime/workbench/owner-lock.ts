@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { processStartIdentity } from './process-identity.ts';
+export { processStartIdentity } from './process-identity.ts';
 import { lstat, mkdir, readFile, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
@@ -7,11 +8,6 @@ export interface LockOwner { pid: number; token: string; startedAt: number; pidS
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT';
 const occupied = (e: unknown) => ['EEXIST', 'ENOTEMPTY', 'ENOTDIR', 'EISDIR', 'EPERM', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '');
 const validToken = /^[a-zA-Z0-9_-]{1,128}$/u;
-
-export function processStartIdentity(pid: number): string | null {
-  try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).trim() || null; }
-  catch { return null; }
-}
 
 /** Unknown identity is live/uncertain, never grounds to steal a lock. */
 export function ownerAlive(owner: LockOwner): boolean {

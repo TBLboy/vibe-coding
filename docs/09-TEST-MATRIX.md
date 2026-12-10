@@ -74,6 +74,8 @@ Branch scope (`feat/team-workspace-plugin`): plugin tests and the shared contrac
 - `tests/team-mirror.test.ts`: production context and completed-write hooks against a loopback Workbench fixture; Design and future primary Sessions sync without role-list edits, while child Sessions cannot schedule sync and non-Build/cross-root Sessions cannot administer the workspace. Periodic fallback is disabled in this test.
 - `tests/mode.test.ts`: non-implementation context omits mode, registered Task and Strict policy.
 - `tests/package-shape.test.ts`: exact Design-9 / Build-6 / shared-7 ownership, so swapping an exclusive Skill or mislabelling a shared one fails even when the counts still match.
+- `tests/codex-workbench.test.ts`: two hosts, no remaining chats, more than fifteen simulated minutes of periodic sync, then transfer suppression and bounded shutdown after the last host exits. Also covers singleton locking, disable and disconnect.
+- `tests/workbench-e2e.test.ts`: a shipped Codex daemon and a separate peer exchange exact file contents after 32 real seconds without a chat; no receiver-side manual sync or wake-up hook.
 - `tests/workbench-e2e.test.ts`: real Workbench process and two independent plugin clients; bidirectional sync, conflict and `keep_local` resolution, delete propagation, no Key or admin token in output.
 
 Not covered: host delivery of `execute.after` (end-of-turn debounce) and real OpenCode plugin loading are unverified; Windows has no file-mode or symlink assertions.

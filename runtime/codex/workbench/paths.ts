@@ -81,6 +81,7 @@ export function codexSyncDir(realRoot: string, env: NodeJS.ProcessEnv = process.
 export interface CodexSyncPaths {
   dir: string;
   sessions: string;
+  hosts: string;
   activity: string;
   urgent: string;
   daemon: string;
@@ -95,6 +96,7 @@ export function codexSyncPaths(realRoot: string, env: NodeJS.ProcessEnv = proces
   return {
     dir,
     sessions: join(dir, "sessions"),
+    hosts: join(dir, "hosts"),
     activity: join(dir, "activity"),
     urgent: join(dir, "urgent"),
     daemon: join(dir, "daemon.json"),

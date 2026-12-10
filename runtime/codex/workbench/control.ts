@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { readOwner, releaseOwnerLock, ownerAlive } from "../../workbench/owner-lock.ts";
+import { processInfo, processStartIdentity, type ProcessInfo } from "../../workbench/process-identity.ts";
 import { loadBinding } from "../../workbench/binding.ts";
 import { codexSyncPaths, digestId, disconnectRequested, ensurePrivateDir, mtimeMs, readJsonFile, removeFile, touchFile, writeJsonFile } from "./paths.ts";
 import { readDaemonState, type DaemonState } from "./status.ts";
@@ -51,82 +52,49 @@ function sessionPath(root: string, sessionId: string, env: NodeJS.ProcessEnv): s
   return join(codexSyncPaths(root, env).sessions, `${digestId(sessionId)}.json`);
 }
 
-function psValue(pid: number, field: "lstart" | "command"): string | null {
-  try {
-    const output = execFileSync("ps", ["-o", `${field}=`, "-p", String(pid)], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 3_000,
-    }).trim();
-    return output || null;
-  } catch {
-    return null;
-  }
-}
+export const processStartToken = processStartIdentity;
 
-/** Stable identity for an OS process; detects PID reuse instead of trusting the number alone. */
-export function processStartToken(pid: number): string | null {
-  return psValue(pid, "lstart");
-}
-
+// Only used for validating pre-upgrade session records which saved argv.
 export function processCommand(pid: number): string | null {
-  return psValue(pid, "command");
-}
-
-function processLine(pid: number): { pid: number; ppid: number; args: string } | null {
+  if (process.platform === "win32") return processInfo(pid)?.executable ?? null;
   try {
-    const output = execFileSync("ps", ["-o", "pid=,ppid=,args=", "-p", String(pid)], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 3_000,
-    }).trim();
-    if (!output) return null;
-    const match = output.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/u);
-    return match ? { pid: Number(match[1]), ppid: Number(match[2]), args: match[3] } : null;
+    return execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
+      encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000,
+    }).trim() || null;
   } catch { return null; }
 }
 
-function looksLikeHost(args: string): boolean {
-  return /codexcli|codex framework|chatgpt\.app\/contents\/macos\/chatgpt|(?:^|[\s/])codex(?:\s+app-server|\s|$)/iu.test(args) ||
-    /(?:^|[\s/])chatgpt(?:\s|$)/iu.test(args);
+function asHost(p: ProcessInfo): HostInfo | null {
+  const name = p.executable.split(/[\\/]/u).pop()?.toLowerCase().replace(/\.exe$/u, "");
+  return (name === "codex" || name === "chatgpt" || name === "codexcli") && p.startedAt
+    ? { pid: p.pid, startedAt: p.startedAt, command: null, verified: true } : null;
 }
 
-/** Capture identity for an explicitly supplied PID (tests and host-provided ids). */
 export function hostInfo(pid: number): HostInfo | null {
-  if (!pidAlive(pid)) return null;
-  const line = processLine(pid);
-  const command = line?.args ?? processCommand(pid);
-  return {
-    pid,
-    startedAt: processStartToken(pid),
-    command,
-    verified: command ? looksLikeHost(command) : false,
-  };
+  const p = processInfo(pid);
+  return p ? asHost(p) : null;
 }
 
-/**
- * Find the closest long-lived Codex host in the Hook process tree.
- * Hooks are short-lived children; if no known host is found we return null
- * instead of registering the Hook process as a fake session host.
- */
-export function detectHostInfo(startPid = process.ppid): HostInfo | null {
+/** Prefer the desktop ancestor over its replaceable app-server; a standalone CLI
+ * has no desktop ancestor. Inspect executables, never words in shell arguments. */
+export function detectHostInfo(startPid = process.ppid, inspect = processInfo): HostInfo | null {
   let pid = startPid;
+  let candidate: HostInfo | null = null;
   const seen = new Set<number>();
-  for (let depth = 0; depth < 16 && pid > 1 && !seen.has(pid); depth++) {
+  while (pid > 1 && seen.size < 32 && !seen.has(pid)) {
     seen.add(pid);
-    const line = processLine(pid);
-    if (!line) break;
-    if (looksLikeHost(line.args)) {
-      return {
-        pid: line.pid,
-        startedAt: processStartToken(line.pid),
-        command: line.args,
-        verified: true,
-      };
+    const p = inspect(pid);
+    if (!p) break;
+    const host = asHost(p);
+    if (host) {
+      if (!candidate) candidate = host;
+      if (/chatgpt(?:\.exe)?$/iu.test(p.executable) ||
+          /codex\.app\/Contents\/MacOS\/Codex$/iu.test(p.executable) ||
+          /(?:^|[\\/])Codex\.exe$/u.test(p.executable)) candidate = host;
     }
-    pid = line.ppid;
+    pid = p.ppid;
   }
-  return null;
+  return candidate;
 }
 
 /** Backward-compatible helper; prefer detectHostInfo for new code. */
@@ -139,13 +107,63 @@ function makeSession(input: SessionInput, now: number, prior?: SessionState | nu
     schemaVersion: 1,
     sessionId: input.sessionId,
     hostPid: input.hostPid,
-    hostStartedAt: input.hostStartedAt ?? prior?.hostStartedAt ?? null,
-    hostCommand: input.hostCommand ?? prior?.hostCommand ?? null,
-    hostVerified: input.hostVerified ?? prior?.hostVerified ?? false,
+    hostStartedAt: input.hostStartedAt ?? null,
+    hostCommand: input.hostCommand ?? null,
+    hostVerified: input.hostVerified === true,
     cwd: input.cwd,
     startedAt: prior?.startedAt ?? now,
     lastSeen: now,
   };
+}
+
+interface ProjectHost { pid: number; startedAt: string }
+
+export async function rememberProjectHost(root: string, info: HostInfo, env: NodeJS.ProcessEnv): Promise<void> {
+  if (!info.verified || !info.startedAt) return;
+  const host: ProjectHost = { pid: info.pid, startedAt: info.startedAt };
+  const file = join(codexSyncPaths(root, env).hosts, hostFileName(host));
+  if (await lstat(file).then(() => true, (e: NodeJS.ErrnoException) => {
+    if (e.code === "ENOENT") return false; throw e;
+  })) return;
+  await writeJsonFile(file, host);
+}
+
+function rememberHost(root: string, session: SessionState, env: NodeJS.ProcessEnv): Promise<void> {
+  return rememberProjectHost(root, {
+    pid: session.hostPid, startedAt: session.hostStartedAt ?? null, verified: session.hostVerified === true, command: null,
+  }, env);
+}
+
+function hostFileName(h: ProjectHost): string {
+  return `${h.pid}-${digestId(h.startedAt)}.json`;
+}
+
+/** Per-root, generation-specific records outlive SessionEnd, never the OS host.
+ * A temporarily unreadable generation is not treated as a confirmed dead PID. */
+export async function liveHostCount(root: string, env: NodeJS.ProcessEnv): Promise<number> {
+  const dir = codexSyncPaths(root, env).hosts;
+  let names: string[];
+  try { names = await readdir(dir); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0; throw error; }
+  let live = 0;
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    const file = join(dir, name);
+    const h = await readJsonFile<ProjectHost>(file).catch(() => null);
+    if (h && Number.isSafeInteger(h.pid) && h.pid > 0 && typeof h.startedAt === "string" &&
+        h.startedAt && hostFileName(h) === name && pidAlive(h.pid)) {
+      const token = processStartToken(h.pid);
+      if (token === null) continue;
+      if (token === h.startedAt) { live++; continue; }
+    }
+    await removeFile(file);
+  }
+  return live;
+}
+
+/** One-time bootstrap for live sessions registered by the previous release. */
+export async function restoreProjectHosts(root: string, env: NodeJS.ProcessEnv): Promise<void> {
+  for (const session of await listSessions(root, env)) await rememberHost(root, session, env);
 }
 
 /** Idempotent registration; re-registering the same real session updates its host facts and lastSeen. */
@@ -154,6 +172,7 @@ export async function registerSession(root: string, input: SessionInput, env: No
   const file = sessionPath(root, input.sessionId, env);
   const prior = await readJsonFile<SessionState>(file).catch(() => null);
   const value = makeSession(input, now, prior);
+  await rememberHost(root, value, env);
   await writeJsonFile(file, value);
   return value;
 }
@@ -167,7 +186,11 @@ export async function touchSession(root: string, input: SessionInput, env: NodeJ
 }
 
 export async function unregisterSession(root: string, sessionId: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
-  await removeFile(sessionPath(root, sessionId, env));
+  const file = sessionPath(root, sessionId, env);
+  // The first hook after an upgrade may itself be SessionEnd.
+  const old = await readJsonFile<SessionState>(file).catch(() => null);
+  if (old?.sessionId === sessionId && old.hostStartedAt && hostStillMatches(old)) await rememberHost(root, old, env);
+  await removeFile(file);
 }
 
 function hostStillMatches(value: SessionState): boolean {

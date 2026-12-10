@@ -25,7 +25,7 @@ const SERVER = process.env.VIBE_WORKBENCH_SERVER
     ?? resolve(import.meta.dirname, '..', '..', 'vibe-coding-workbench', 'server', 'main.ts');
 const ADMIN = 'e'.repeat(40);
 
-test('two devices converge through a real Workbench: sync, conflict, delete', { timeout: 90000 }, async (t) => {
+test('two devices converge through a real Workbench: sync, conflict, delete', { timeout: 150000 }, async (t) => {
   assert.ok(existsSync(SERVER), 'the workbench worktree must sit next to this one: ' + SERVER);
   const base = await mkdtemp(join(tmpdir(), 'wb-e2e-'));
   const savedCfg = process.env.OPENCODE_CONFIG_DIR;
@@ -67,7 +67,7 @@ test('two devices converge through a real Workbench: sync, conflict, delete', { 
   // downloads the authoritative remote template, and shares its real binding.
   const fresh=join(base,'fresh-codex');await mkdir(fresh);
   const { dispatchHook } = await import('../runtime/codex/workbench/hooks.ts');
-  const { listSessions, processStartToken, processCommand } = await import('../runtime/codex/workbench/control.ts');
+  const { listSessions, processStartToken, processCommand, startDaemon, stopDaemon } = await import('../runtime/codex/workbench/control.ts');
   const { runDaemon } = await import('../runtime/codex/workbench/daemon.ts');
   const { execFileSync } = await import('node:child_process');
   const env={...process.env,VIBE_WORKBENCH_DISABLE_DAEMON:'1'};
@@ -88,6 +88,37 @@ test('two devices converge through a real Workbench: sync, conflict, delete', { 
   const observer=await mk('fresh-observer');
   assert.equal((await observer.mirror.sync(true)).ok,true);
   assert.equal(await observer.read('.vibe/docs/fresh-auto.md'),'automatic fresh bind\n');
+
+  // Start the shipped JS daemon with isolated plugin authorization and state.
+  // Neither receiver-side sync() calls nor later hooks may deliver these edits.
+  const codeHome = join(base, 'codex-home');
+  await mkdir(codeHome);
+  await writeFile(join(codeHome, 'config.toml'), '[plugins."vibe-coding@fixture"]\nenabled = true\n');
+  const daemonEnv = { ...env, VIBE_WORKBENCH_DISABLE_DAEMON: '0', CODEX_HOME: codeHome,
+    VIBE_WORKBENCH_CODEX_BIN: join(base, 'unused-cli'), VIBE_WORKBENCH_MARKETPLACE: 'fixture',
+    VIBE_WORKBENCH_PLUGIN_ROOT: resolve(import.meta.dirname, '../codex-plugin'), VIBE_WORKBENCH_SYNC_INTERVAL_MS: '1000' };
+  const script = resolve(daemonEnv.VIBE_WORKBENCH_PLUGIN_ROOT, 'dist/runtime/codex/workbench/daemon.js');
+  assert.equal((await startDaemon(fresh, { env: daemonEnv, daemonPath: script })).started, true);
+  try {
+    await dispatchHook({ hook_event_name: 'SessionEnd', session_id: 'fresh-codex', cwd: fresh }, { env: daemonEnv });
+    assert.deepEqual(await listSessions(fresh, daemonEnv), []);
+    await new Promise(resolve => setTimeout(resolve, 32_000));
+    await observer.write('.vibe/docs/idle-in.md', 'from peer after last chat\n');
+    assert.equal((await observer.mirror.sync(true)).ok, true);
+    await writeFile(join(fresh, '.vibe/docs/idle-out.md'), 'from idle Codex\n');
+    const deadline = Date.now() + 15_000;
+    let inbound: string | undefined, outbound: string | undefined;
+    do {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      inbound = await readFile(join(fresh, '.vibe/docs/idle-in.md'), 'utf8').catch(() => undefined);
+      assert.equal((await observer.mirror.sync(true)).ok, true);
+      outbound = await observer.read('.vibe/docs/idle-out.md').catch(() => undefined);
+    } while ((!inbound || !outbound) && Date.now() < deadline);
+    assert.equal(inbound, 'from peer after last chat\n');
+    assert.equal(outbound, 'from idle Codex\n');
+  } finally {
+    assert.equal(await stopDaemon(fresh, { env: daemonEnv, waitForStartMs: 500 }), true);
+  }
 
   const A = await mk('a'), B = await mk('b');
 

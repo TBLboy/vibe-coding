@@ -1,0 +1,41 @@
+// Machine-local generation identifier, shared by process locks and host leases.
+import { execFileSync } from "node:child_process";
+function output(bin, args) {
+    return execFileSync(bin, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000, windowsHide: true }).trim();
+}
+function windowsProcess(pid) {
+    if (!Number.isSafeInteger(pid) || pid < 1)
+        return null;
+    // Only a validated numeric PID is interpolated. Do not collect command lines.
+    const query = `$p=Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; if ($p) { [pscustomobject]@{pid=$p.ProcessId;ppid=$p.ParentProcessId;executable=$p.Name;startedAt=$p.CreationDate.ToUniversalTime().Ticks.ToString()} | ConvertTo-Json -Compress }`;
+    try {
+        const p = JSON.parse(output("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", query]));
+        return p.pid === pid && Number.isSafeInteger(p.ppid) && typeof p.executable === "string" &&
+            typeof p.startedAt === "string" && /^\d+$/.test(p.startedAt) ? p : null;
+    }
+    catch {
+        return null;
+    }
+}
+export function processStartIdentity(pid) {
+    if (process.platform === "win32")
+        return windowsProcess(pid)?.startedAt ?? null;
+    try {
+        return output("ps", ["-o", "lstart=", "-p", String(pid)]) || null;
+    }
+    catch {
+        return null;
+    }
+}
+export function processInfo(pid) {
+    if (process.platform === "win32")
+        return windowsProcess(pid);
+    try {
+        const row = output("ps", ["-o", "ppid=,lstart=,comm=", "-p", String(pid)]);
+        const m = row.match(/^(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d{4})\s+(.+)$/u);
+        return m ? { pid, ppid: Number(m[1]), startedAt: m[2], executable: m[3] } : null;
+    }
+    catch {
+        return null;
+    }
+}
