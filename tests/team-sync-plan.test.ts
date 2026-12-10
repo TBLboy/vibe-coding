@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planPull, planPush } from '../runtime/opencode/plugins/vibe-v2/team/sync-plan.ts';
+import { planPull, planPush } from '../runtime/workbench/sync-plan.ts';
 
 const E = { version: 3, hash: 'a' };
 

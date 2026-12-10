@@ -48,7 +48,7 @@ export async function readOwner(path: string): Promise<LockOwner | null> {
 async function removeGeneration(path: string, token: string): Promise<void> {
   if (!validToken.test(token)) throw new Error('invalid lock token');
   try { await unlink(join(path, token)); }
-  catch (e) { if (!missing(e) && (e as NodeJS.ErrnoException).code !== 'ENOTDIR') throw e; }
+  catch (e) { const code = (e as NodeJS.ErrnoException).code; if (!missing(e) && !['ENOTDIR', 'EPERM', 'EACCES'].includes(code ?? '')) throw e; }
   try { await rmdir(path); }
   catch (e) { if (!missing(e) && !occupied(e)) throw e; }
 }

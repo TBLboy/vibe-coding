@@ -1,21 +1,40 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clearDeviceBinding, loadDeviceBinding, loadKey, saveDeviceBinding, saveKey, stateDir, validateDeviceBinding } from '../runtime/opencode/plugins/vibe-v2/team/device-state.ts';
+import { clearDeviceBinding, loadDeviceBinding, loadKey, migrateExplicitLegacyState, saveDeviceBinding, saveKey, stateDir, validateDeviceBinding } from '../runtime/workbench/device-state.ts';
 
 const KEY = 'A'.repeat(32);
 const B = { workspaceId: 'ws_1', workspaceType: 'engineering-dev', serverUrl: 'https://wb.example.test:7410/' };
 
 test('state dir is outside the project and derived from the real root', () => {
-  const env = { OPENCODE_CONFIG_DIR: join(tmpdir(), 'cfg') };
+  const env = { CODEX_HOME: join(tmpdir(), 'cfg') };
   const a = stateDir('/work/a', env), b = stateDir('/work/b', env);
   assert.notEqual(a, b);
   assert.ok(a.startsWith(join(tmpdir(), 'cfg', 'vibe-worklog')));
   assert.equal(stateDir('/work/a', env), a);
 });
 
+test('explicit legacy state migration copies only missing entries once', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'state-migrate-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const old = join(base, 'old-state');
+  const root = join(base, 'project');
+  await mkdir(old, { recursive: true });
+  await mkdir(root, { recursive: true });
+  await writeFile(join(old, 'binding.json'), 'old-binding');
+  await writeFile(join(old, 'manifest.json'), 'old-manifest');
+  const env = { CODEX_HOME: join(base, 'home'), VIBE_WORKBENCH_LEGACY_STATE_DIR: old };
+  const dest = stateDir(root, env);
+  await mkdir(dest, { recursive: true });
+  await writeFile(join(dest, 'binding.json'), 'current-binding');
+  assert.equal(await migrateExplicitLegacyState(root, env), true);
+  assert.equal(await readFile(join(dest, 'binding.json'), 'utf8'), 'current-binding');
+  assert.equal(await readFile(join(dest, 'manifest.json'), 'utf8'), 'old-manifest');
+  assert.ok((await readdir(dest)).includes('.legacy-migration-complete'));
+  assert.equal(await migrateExplicitLegacyState(root, env), false);
+});
 test('binding round-trips with normalized url; key stays separate and validated', async (t) => {
   const dir = join(await mkdtemp(join(tmpdir(), 'dev-state-')), 's');
   t.after(() => rm(join(dir, '..'), { recursive: true, force: true }));
@@ -43,7 +62,7 @@ test('invalid bindings are rejected and disconnect keeps other state', async (t)
 
 
 test('refinement: bound legacy migration, identities separated, unowned data retained and operation lock exclusive',async t=>{
- const {workspaceStateDir,migrateLegacyState,withStateLock}=await import('../runtime/opencode/plugins/vibe-v2/team/device-state.ts');
+ const {workspaceStateDir,migrateLegacyState,withStateLock}=await import('../runtime/workbench/device-state.ts');
  const {mkdir,writeFile,readFile}=await import('node:fs/promises');
  const dir=await mkdtemp(join(tmpdir(),'state-refine-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  await writeFile(join(dir,'manifest.json'),'old');await migrateLegacyState(dir,B);

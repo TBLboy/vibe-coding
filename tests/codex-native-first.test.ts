@@ -7,13 +7,13 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 test("the plugin limits host intervention to Workbench auto-sync and declares no MCP server", async () => {
-  const manifest = JSON.parse(await readFile(join(root, "codex-plugin", ".codex-plugin", "plugin.json"), "utf8"));
+  const manifest = JSON.parse(await readFile(join(root, ".codex-plugin", "plugin.json"), "utf8"));
   assert.equal(manifest.mcpServers, undefined);
   assert.equal(manifest.hooks, undefined);
-  const entries = await readdir(join(root, "codex-plugin", "skills", "vibe-coding", "references"), { withFileTypes: true });
+  const entries = await readdir(join(root, "skills", "vibe-coding", "references"), { withFileTypes: true });
   assert.ok(!entries.some((entry) => entry.isFile() && entry.name.endsWith(".md")));
   assert.equal(entries.filter((entry) => entry.isDirectory()).length, 9);
-  const skill = await readFile(join(root, "codex-plugin", "skills", "vibe-coding", "SKILL.md"), "utf8");
+  const skill = await readFile(join(root, "skills", "vibe-coding", "SKILL.md"), "utf8");
   assert.match(skill, /ordinary Codex work/i);
   assert.match(skill, /Do not preload every domain/);
   assert.match(skill, /plugin-owned Workbench worker/);
@@ -23,7 +23,7 @@ test("the plugin limits host intervention to Workbench auto-sync and declares no
 });
 
 test("ordinary project read-only inspection does not require a Task or receipt", async () => {
-  const operations = await readFile(join(root, "codex-plugin", "skills", "vibe-coding", "references", "codex-operations", "references", "operations.md"), "utf8");
+  const operations = await readFile(join(root, "skills", "vibe-coding", "references", "codex-operations", "references", "operations.md"), "utf8");
   assert.match(operations, /project inspect/);
   assert.match(operations, /one Task at a time/);
   assert.match(operations, /Do not assume cross-process locking/);

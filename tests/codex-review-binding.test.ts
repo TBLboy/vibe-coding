@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyProjectInit, prepareProjectInit } from "../runtime/codex/project.ts";
-import { applyReview, getTask, startTask, transitionTaskCli } from "../runtime/codex/task.ts";
+import { applyProjectInit, prepareProjectInit } from "../runtime/project.ts";
+import { applyReview, getTask, startTask, transitionTaskCli } from "../runtime/task.ts";
 
 async function setupStrictReview(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "vibe-codex-review-"));

@@ -5,11 +5,10 @@
     "noEmitOnError": true,
     "rewriteRelativeImportExtensions": true,
     "rootDir": ".",
-    "outDir": "codex-plugin/dist"
+    "outDir": "dist"
   },
   "include": [
-    "runtime/codex/cli.ts",
-    "runtime/codex/workbench/daemon.ts"
+    "runtime/cli.ts",
+    "runtime/workbench/daemon.ts"
   ]
 }
-

@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { applyProjectInit, prepareProjectInit } from "../runtime/codex/project.ts";
-import { getTask, startTask, transitionTaskCli } from "../runtime/codex/task.ts";
-import { readTaskReceipt } from "../runtime/codex/task-receipt.ts";
+import { applyProjectInit, prepareProjectInit } from "../runtime/project.ts";
+import { getTask, startTask, transitionTaskCli } from "../runtime/task.ts";
+import { readTaskReceipt } from "../runtime/task-receipt.ts";
 import { createTask } from "../runtime/core/task-machine.ts";
-import { jsonText } from "../runtime/codex/paths.ts";
+import { jsonText } from "../runtime/paths.ts";
 
 async function setupProject(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "vibe-codex-task-"));
@@ -142,7 +142,7 @@ test("a second CLI process can recover the Task by reading it again", async (t) 
   const started = await start(root, "vibe-cross-session-20261208");
   const input = join(root, "get-input.json");
   await writeFile(input, JSON.stringify({ workspaceRoot: root, taskId: started.task.id }), "utf8");
-  const script = fileURLToPath(new URL("../codex-plugin/scripts/vibe.mjs", import.meta.url));
+  const script = fileURLToPath(new URL("../scripts/vibe.mjs", import.meta.url));
   const output = execFileSync(process.execPath, [script, "task", "get", "--input", input], {
     encoding: "utf8",
     env: { ...process.env, CODEX_HOME: process.env.CODEX_HOME },

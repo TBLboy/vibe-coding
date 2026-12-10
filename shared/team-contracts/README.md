@@ -1,6 +1,6 @@
 # Shared team contracts
 
-Protocol files used by the headless Workbench server and both host clients. They define the path layout, the local binding record, the file manifest and the change-feed messages, so every side reads and writes the same formats.
+Protocol files used by the headless Workbench server and the Codex plugin. They define the path layout, the local binding record, the file manifest and the change-feed messages, so both components read and write the same formats.
 
 | File | Contract |
 |---|---|
@@ -11,17 +11,16 @@ Protocol files used by the headless Workbench server and both host clients. They
 
 ## One shared copy
 
-The Workbench server and plugin repository carry this shared contract byte-for-byte. There is no submodule and no package. Keep it free of server, SQLite, HTTP and host-specific runtime code. Preserve host-neutral `templates/` when syncing individual contract files.
+The Workbench server and the Codex plugin carry this contract byte-for-byte. There is no submodule and no package. Keep it free of server, SQLite, HTTP and runtime-specific code. Preserve the neutral `templates/` directory when synchronizing individual contract files.
 
 Drift guard:
 
 - `SHA256SUMS` lists every contract file and its test. Line endings are normalized before hashing.
-- `contracts-sync.test.ts` fails when a file differs from the list or when a `.ts` file is not listed. It runs in `npm run test:core` on both branches.
-- Release check: `git diff --exit-code feat/team-workspace-workbench feat/team-workspace-plugin -- shared/team-contracts`.
+- `contracts-sync.test.ts` fails when a file differs from the list or when a `.ts` file is not listed. It runs in `npm run test:core`.
+- When this directory is vendored elsewhere, compare it with the canonical copy before release.
 
 ## Changing a contract
 
-1. Make the change as one commit on one branch and run its tests.
+1. Make the change as one focused commit and run the relevant tests.
 2. Regenerate the list: `cd shared/team-contracts && shasum -a 256 binding.test.ts binding.ts change-feed.test.ts change-feed.ts layout.ts limits.ts manifest.test.ts manifest.ts > SHA256SUMS` (add any new file to the command).
-3. Cherry-pick the same commit onto the other branch and run its tests.
-4. Run the release check above.
+3. Apply the same change to every vendored copy and rerun its contract tests.

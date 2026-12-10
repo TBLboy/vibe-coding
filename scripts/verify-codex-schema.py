@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Optional independent Draft 2020-12 oracle (dev only: Python jsonschema).
-Run after npm run build:codex. No Codex host, network or user data is used.
+Run after npm run build. No Codex host, network or user data is used.
 """
 from copy import deepcopy
 from pathlib import Path
@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = json.loads((ROOT / 'schemas/task.schema.json').read_text(encoding='utf-8'))
 Draft202012Validator.check_schema(SCHEMA)
 validator = Draft202012Validator(SCHEMA)
-cli = ROOT / 'codex-plugin/scripts/vibe.mjs'
+cli = ROOT / 'scripts/vibe.mjs'
 records = []
 
 with tempfile.TemporaryDirectory(prefix='vibe-schema-') as temp:
@@ -90,7 +90,7 @@ for path, value in [
     mutate(path, value)
 for invalid in mutations:
     assert not validator.is_valid(invalid), invalid
-module = (ROOT / 'codex-plugin/dist/runtime/core/task-record.js').as_uri()
+module = (ROOT / 'dist/runtime/core/task-record.js').as_uri()
 code = f'import {{validateTaskRecordForWrite}} from {json.dumps(module)}; import {{readFileSync}} from "node:fs"; console.log(JSON.stringify(JSON.parse(readFileSync(0,"utf8")).map(x => validateTaskRecordForWrite(x))));'
 result = subprocess.run(['node', '--input-type=module', '-e', code], input=json.dumps(records + mutations), text=True, capture_output=True, check=True)
 problems = json.loads(result.stdout)

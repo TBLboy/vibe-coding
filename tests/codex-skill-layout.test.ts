@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const skillRoot = join(root, "codex-plugin", "skills", "vibe-coding");
+const skillRoot = join(root, "skills", "vibe-coding");
 const domains = [
   "business-design",
   "engineering-design",
@@ -75,7 +75,8 @@ test("migrated domain references preserve reviewer and Workbench critical contra
   assert.match(connect, /normally every 10 seconds/);
   assert.match(connect, /2-second debounce/);
   assert.match(connect, /keep_remote/);
-  assert.match(connect, /Codex-only binding directory/i);
+  assert.match(connect, /\$CODEX_HOME\/vibe-worklog/);
+  assert.match(connect, /VIBE_WORKBENCH_LEGACY_STATE_DIR/);
 
   const remote = await readFile(join(skillRoot, "references", "workbench-remote-ops", "references", "operations-guide.md"), "utf8");
   assert.match(remote, /GET \/api\/workspaces/u);
@@ -83,7 +84,7 @@ test("migrated domain references preserve reviewer and Workbench critical contra
   assert.match(remote, /Never dump environment/u);
 });
 
-test("installed router is closed over core methods; outer OpenCode Skills and specialist routes are excluded", async () => {
+test("installed router is closed over core methods and excludes unrelated specialist routes", async () => {
   const installed = await readdir(dirname(skillRoot), { withFileTypes: true });
   assert.deepEqual(installed.filter(e => e.isDirectory()).map(e => e.name), ["vibe-coding"]);
   const visited = new Set<string>();

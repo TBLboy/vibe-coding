@@ -4,8 +4,7 @@
     "noEmit": true
   },
   "include": [
-    "runtime/core/**/*.ts",
-    "runtime/codex/**/*.ts",
+    "runtime/**/*.ts",
     "tests/codex-*.test.ts"
   ]
 }

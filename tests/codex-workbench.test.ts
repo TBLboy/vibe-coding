@@ -19,11 +19,11 @@ import {
   startDaemon,
   stopDaemon,
   unregisterSession,
-} from "../runtime/codex/workbench/control.ts";
-import { beginDisconnect, codexSyncPaths, disconnectRequested, endDisconnect, resolveProjectRoot } from "../runtime/codex/workbench/paths.ts";
-import { releaseDaemonLock, runDaemon, type SyncEngine } from "../runtime/codex/workbench/daemon.ts";
-import { readLastResult, type SyncSummary } from "../runtime/codex/workbench/status.ts";
-import { workbenchOperation } from "../runtime/codex/workbench/api.ts";
+} from "../runtime/workbench/control.ts";
+import { beginDisconnect, codexSyncPaths, disconnectRequested, endDisconnect, resolveProjectRoot } from "../runtime/workbench/paths.ts";
+import { releaseDaemonLock, runDaemon, type SyncEngine } from "../runtime/workbench/daemon.ts";
+import { readLastResult, type SyncSummary } from "../runtime/workbench/status.ts";
+import { workbenchOperation } from "../runtime/workbench/api.ts";
 
 const FAKE_BINDING = { workspaceId: "ws_test123456789012345678901234567890", workspaceType: "engineering-dev", serverUrl: "http://127.0.0.1:7410" };
 const KEY = "A".repeat(32);
@@ -46,8 +46,7 @@ async function fixture(t: test.TestContext): Promise<Fixture> {
 function envFor(f: Pick<Fixture, "config" | "pluginRoot">, extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
   return {
     ...process.env,
-    OPENCODE_CONFIG_DIR: f.config,
-    CODEX_HOME: join(f.config, "codex"),
+    CODEX_HOME: f.config,
     VIBE_WORKBENCH_PLUGIN_ROOT: f.pluginRoot,
     VIBE_WORKBENCH_PLUGIN_NAME: "vibe-coding",
     VIBE_WORKBENCH_MARKETPLACE: "test-market",
@@ -323,7 +322,7 @@ test("P04: disconnect marker blocks restarts, and disconnect clears credentials 
   assert.equal(await disconnectRequested(f.project, env), false);
 
   const saved = new Map<string, string | undefined>();
-  for (const key of ["OPENCODE_CONFIG_DIR", "CODEX_HOME"] as const) {
+  for (const key of ["CODEX_HOME"] as const) {
     saved.set(key, process.env[key]);
     process.env[key] = env[key];
   }

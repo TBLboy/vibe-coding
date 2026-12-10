@@ -4,18 +4,18 @@ import { mkdtemp, readFile, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyProjectInit, prepareProjectInit } from "../runtime/codex/project.ts";
-import { startTask } from "../runtime/codex/task.ts";
-import { taskReceiptPath } from "../runtime/codex/task-receipt.ts";
-import { createTextFile } from "../runtime/codex/paths.ts";
+import { applyProjectInit, prepareProjectInit } from "../runtime/project.ts";
+import { startTask } from "../runtime/task.ts";
+import { taskReceiptPath } from "../runtime/task-receipt.ts";
+import { createTextFile } from "../runtime/paths.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 test("the thin adapter has no operation ledger or independent review store", async () => {
-  const files = await readdir(join(root, "runtime", "codex"));
+  const files = await readdir(join(root, "runtime"));
   assert.ok(!files.includes("private-state.ts"));
-  const cli = await readFile(join(root, "runtime", "codex", "cli.ts"), "utf8");
-  const task = await readFile(join(root, "runtime", "codex", "task.ts"), "utf8");
+  const cli = await readFile(join(root, "runtime", "cli.ts"), "utf8");
+  const task = await readFile(join(root, "runtime", "task.ts"), "utf8");
   assert.ok(!cli.includes("operationId"));
   assert.ok(!task.includes("operations/"));
   assert.ok(!task.includes("reviews/"));

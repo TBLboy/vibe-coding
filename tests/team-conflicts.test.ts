@@ -3,7 +3,7 @@ import test from 'node:test';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clearConflict, getConflict, listConflicts, recordConflict } from '../runtime/opencode/plugins/vibe-v2/team/conflicts.ts';
+import { clearConflict, getConflict, listConflicts, recordConflict } from '../runtime/workbench/conflicts.ts';
 
 async function state(t: { after(fn: () => Promise<void>): void }) {
   const dir = await mkdtemp(join(tmpdir(), 'conf-'));

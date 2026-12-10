@@ -8,7 +8,7 @@
       "name": "vibe-coding",
       "source": {
         "source": "local",
-        "path": "./codex-plugin"
+        "path": "."
       },
       "policy": {
         "installation": "AVAILABLE",

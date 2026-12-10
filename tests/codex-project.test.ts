@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyProjectInit, inspectProject, prepareProjectInit } from "../runtime/codex/project.ts";
+import { applyProjectInit, inspectProject, prepareProjectInit } from "../runtime/project.ts";
 
 test("project init is create-only and produces one .vibe memory root", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "vibe-codex-project-"));

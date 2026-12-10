@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile, lstat } from 'node:fs/promises';
+import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { acquireOwnerLock, releaseOwnerLock } from './owner-lock.ts';
 import { assertId } from '../../shared/team-contracts/binding.ts';
 
@@ -11,9 +11,44 @@ export interface DeviceBinding { workspaceId: string; workspaceType: string; ser
 const TYPE = /^[a-z][a-z0-9-]{0,63}$/u;
 const KEY = /^[A-Za-z0-9_-]{32}$/u;
 
+export function codexStateRoot(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.CODEX_HOME?.trim();
+  const root = configured ? resolve(configured) : join(homedir(), '.codex');
+  return join(root, 'vibe-worklog');
+}
+
 export function stateDir(realRoot: string, env: NodeJS.ProcessEnv = process.env): string {
-  const base = env.OPENCODE_CONFIG_DIR || join(homedir(), '.config', 'opencode');
-  return join(base, 'vibe-worklog', createHash('sha256').update(realRoot).digest('hex').slice(0, 16));
+  return join(codexStateRoot(env), createHash('sha256').update(realRoot).digest('hex').slice(0, 16));
+}
+
+/**
+ * Optional one-time migration input. The value is an absolute path to the old
+ * per-project state directory; it is never inferred from a host-specific path.
+ */
+export function explicitLegacyStateDir(env: NodeJS.ProcessEnv = process.env): string | null {
+  const value = env.VIBE_WORKBENCH_LEGACY_STATE_DIR?.trim();
+  if (!value) return null;
+  if (!isAbsolute(value)) throw new Error('VIBE_WORKBENCH_LEGACY_STATE_DIR must be an absolute path');
+  return resolve(value);
+}
+
+/** Copy only missing private-state entries from an explicitly supplied legacy directory. */
+export async function migrateExplicitLegacyState(realRoot: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  const source = explicitLegacyStateDir(env);
+  if (!source) return false;
+  const dest = stateDir(realRoot, env);
+  if (source === dest) return false;
+  const marker = join(dest, '.legacy-migration-complete');
+  if (await exists(marker) || !await exists(source)) return false;
+  await mkdir(dest, { recursive: true, mode: 0o700 });
+  for (const entry of await readdir(source, { withFileTypes: true })) {
+    if (entry.name === '.legacy-migration-complete') continue;
+    const target = join(dest, entry.name);
+    if (await exists(target)) continue;
+    await cp(join(source, entry.name), target, { recursive: true, force: false, errorOnExist: true });
+  }
+  await writePrivate(dest, '.legacy-migration-complete', JSON.stringify({ source, migratedAt: Date.now() }));
+  return true;
 }
 
 export function validateDeviceBinding(value: unknown): DeviceBinding {
@@ -89,7 +124,7 @@ export async function boundStateDir(realRoot:string):Promise<string>{
   if(!binding)throw new Error('not_bound');
   return workspaceStateDir(dir,binding);
 }
-/** Serialize state-changing operations across both hosts; recover confirmed dead owners. */
+/** Serialize state-changing operations; recover confirmed dead owners. */
 export async function withStateLock<T>(dir:string,work:()=>Promise<T>):Promise<T>{
   const file=join(dir,'operation.lock');
   const owner=await acquireOwnerLock(file);

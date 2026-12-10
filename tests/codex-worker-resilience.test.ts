@@ -5,11 +5,11 @@ import type { FSWatcher } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadDeviceBinding, loadKey, saveDeviceBinding, saveKey, stateDir } from "../runtime/workbench/device-state.ts";
-import { runDaemon, rotateLogIfNeeded, shouldPublishState, type SyncEngine } from "../runtime/codex/workbench/daemon.ts";
-import { shouldReplaceWorker, workerFingerprint } from "../runtime/codex/workbench/control.ts";
-import { codexSyncPaths } from "../runtime/codex/workbench/paths.ts";
-import { createFileWatcher } from "../runtime/codex/workbench/file-watcher.ts";
-import { readDaemonState, readLastResult, type DaemonState, type SyncSummary } from "../runtime/codex/workbench/status.ts";
+import { runDaemon, rotateLogIfNeeded, shouldPublishState, type SyncEngine } from "../runtime/workbench/daemon.ts";
+import { shouldReplaceWorker, workerFingerprint } from "../runtime/workbench/control.ts";
+import { codexSyncPaths } from "../runtime/workbench/paths.ts";
+import { createFileWatcher } from "../runtime/workbench/file-watcher.ts";
+import { readDaemonState, readLastResult, type DaemonState, type SyncSummary } from "../runtime/workbench/status.ts";
 
 const FAKE_BINDING = { workspaceId: "ws_test123456789012345678901234567890", workspaceType: "engineering-dev", serverUrl: "http://127.0.0.1:7410" };
 const KEY = "A".repeat(32);
@@ -26,8 +26,7 @@ async function fixture(t: test.TestContext): Promise<{ base: string; project: st
   t.after(() => rm(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    OPENCODE_CONFIG_DIR: config,
-    CODEX_HOME: join(config, "codex"),
+    CODEX_HOME: config,
     VIBE_WORKBENCH_PLUGIN_ROOT: pluginRoot,
     VIBE_WORKBENCH_PLUGIN_NAME: "vibe-coding",
     VIBE_WORKBENCH_MARKETPLACE: "test-market",
