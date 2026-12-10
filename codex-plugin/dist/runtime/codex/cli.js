@@ -5,7 +5,7 @@ import { applyReview, getTask, startTask, transitionTaskCli } from "./task.js";
 import { workbenchHelp, workbenchOperation } from "./workbench/api.js";
 import { ensureWorker } from "./workbench/control.js";
 import { resolveProjectRoot } from "./workbench/paths.js";
-const VERSION = "0.2.5";
+const VERSION = "0.2.6";
 function parseArgs(argv) {
     if (argv.includes("--version") || argv.includes("-v"))
         return { versionOnly: true };

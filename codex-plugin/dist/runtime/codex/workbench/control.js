@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { lstat, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -410,6 +410,32 @@ function daemonPath() {
     const source = fileURLToPath(import.meta.url);
     return source.endsWith(".ts") ? source.replace(/control\.ts$/u, "daemon.ts") : source.replace(/control\.js$/u, "daemon.js");
 }
+/** Content-derived identity of the worker script; changes on every plugin build. */
+export function workerFingerprint(script) {
+    try {
+        const info = statSync(script);
+        return digestId(`${info.size}:${Math.trunc(info.mtimeMs)}`);
+    }
+    catch {
+        return null;
+    }
+}
+/**
+ * A live worker is kept only when it runs the installed build. Legacy workers
+ * (no fingerprint yet) get a start grace window so a just-spawned worker is
+ * never killed by a concurrent ensureWorker call.
+ */
+export function shouldReplaceWorker(input) {
+    const { state, fingerprint, startedAt, now } = input;
+    if (!fingerprint)
+        return false;
+    const running = state?.workerFingerprint ?? null;
+    if (running === fingerprint)
+        return false;
+    if (!running)
+        return now - startedAt >= (input.graceMs ?? 10_000);
+    return true;
+}
 export async function startDaemon(root, options = {}) {
     const baseEnv = options.env ?? process.env;
     const resolvedPluginRoot = pluginRoot(baseEnv);
@@ -426,19 +452,34 @@ export async function startDaemon(root, options = {}) {
         return { started: false, pid: null, reason: "not_bound" };
     const paths = codexSyncPaths(realRoot, env);
     await ensurePrivateDir(paths.dir);
+    const script = options.daemonPath ?? daemonPath();
+    const fingerprint = workerFingerprint(script);
+    const now = options.now ?? Date.now();
     // Fast idempotent path: a live plugin worker already owns this project.
+    // A worker left over from an older plugin build is replaced after the
+    // version handshake fails; a healthy up-to-date worker is never touched.
     const lock = await readDaemonLock(paths.daemonLock);
     if (lock && daemonProcessAlive(lock.owner.pid, lock.owner.pidStartedAt)) {
-        return { started: false, pid: lock.owner.pid, reason: "running" };
+        const state = await readDaemonState(realRoot, env);
+        if (!shouldReplaceWorker({ state, fingerprint, startedAt: lock.owner.startedAt, now })) {
+            return { started: false, pid: lock.owner.pid, reason: "running" };
+        }
+        if (!await stopDaemon(realRoot, { env })) {
+            return { started: false, pid: lock.owner.pid, reason: "running" };
+        }
     }
     const prior = await readDaemonState(realRoot, env);
     if (prior && daemonProcessAlive(prior.pid, prior.pidStartedAt)) {
-        return { started: false, pid: prior.pid, reason: "running" };
+        if (!shouldReplaceWorker({ state: prior, fingerprint, startedAt: prior.startedAt, now })) {
+            return { started: false, pid: prior.pid, reason: "running" };
+        }
+        if (!await stopDaemon(realRoot, { env })) {
+            return { started: false, pid: prior.pid, reason: "running" };
+        }
     }
     if (!await pluginEnabled(env, { runPluginList: options.runPluginList })) {
         return { started: false, pid: null, reason: "disabled" };
     }
-    const script = options.daemonPath ?? daemonPath();
     const args = script.endsWith(".ts")
         ? ["--experimental-strip-types", script, "--root", realRoot]
         : [script, "--root", realRoot];
@@ -446,7 +487,12 @@ export async function startDaemon(root, options = {}) {
         detached: true,
         stdio: "ignore",
         windowsHide: true,
-        env: { ...env, VIBE_WORKBENCH_DAEMON: "1", VIBE_WORKBENCH_ROOT: realRoot },
+        env: {
+            ...env,
+            VIBE_WORKBENCH_DAEMON: "1",
+            VIBE_WORKBENCH_ROOT: realRoot,
+            ...(fingerprint ? { VIBE_WORKBENCH_WORKER_FINGERPRINT: fingerprint } : {}),
+        },
     });
     child.unref();
     return { started: true, pid: child.pid ?? null, reason: "started" };

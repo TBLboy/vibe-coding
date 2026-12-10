@@ -1,5 +1,4 @@
-import { appendFile } from "node:fs/promises";
-import { realpath } from "node:fs/promises";
+import { appendFile, lstat, realpath, rename, rm } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { loadBinding } from "../../workbench/binding.js";
 import { TeamMirror } from "../../workbench/mirror.js";
@@ -9,12 +8,34 @@ import { acquireOwnerLock, readOwner, releaseOwnerLock } from "../../workbench/o
 import { createFileWatcher } from "./file-watcher.js";
 const defaultSleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 const PLUGIN_CHECK_INTERVAL_MS = 5_000;
+const BINDING_CHECK_INTERVAL_MS = 5_000;
+const WATCHER_RECHECK_INTERVAL_MS = 5_000;
+const HEARTBEAT_WRITE_INTERVAL_MS = 15_000;
+const LOG_ROTATE_BYTES = 2 * 1024 * 1024;
+const BUSY_RETRY_DELAYS_MS = [200, 500, 1_000];
 async function log(root, env, line) {
     try {
         await ensurePrivateDir(codexSyncPaths(root, env).dir);
         await appendFile(codexSyncPaths(root, env).log, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 });
     }
     catch { /* daemon diagnostics must never kill the loop */ }
+}
+/** Status writes are skipped unless the observable state changed or the heartbeat aged out. */
+export function shouldPublishState(previousBody, nextBody, now, lastPublishedAt, heartbeatMs = HEARTBEAT_WRITE_INTERVAL_MS) {
+    return previousBody !== nextBody || now - lastPublishedAt >= heartbeatMs;
+}
+/** Keeps daemon.log bounded: one active file plus one rotated predecessor. */
+export async function rotateLogIfNeeded(root, env = process.env, limitBytes = LOG_ROTATE_BYTES) {
+    const path = codexSyncPaths(root, env).log;
+    try {
+        const info = await lstat(path);
+        if (!info.isFile() || info.size < limitBytes)
+            return;
+        const rotated = `${path}.1`;
+        await rm(rotated, { force: true });
+        await rename(path, rotated);
+    }
+    catch { /* an absent or unreadable log must not stop the worker */ }
 }
 export async function releaseDaemonLock(root, env, token) {
     const paths = codexSyncPaths(root, env);
@@ -46,6 +67,12 @@ async function writeDaemonState(root, env, state) {
  * One plugin-managed Workbench worker. It mirrors the OpenCode behavior:
  * a 10-second baseline loop plus a 2-second file-change debounce. It does not
  * depend on hooks, Codex Session records, or an active desktop window.
+ *
+ * Efficiency rules:
+ * - binding and plugin state are revalidated on an interval, not every tick;
+ * - daemon.json is only rewritten when observable state changes or the
+ *   heartbeat ages out (previously it fsynced a fresh file every second);
+ * - sync-busy is retried in-process with a short bounded backoff.
  */
 export async function runDaemon(options) {
     const root = await realpath(options.root);
@@ -57,6 +84,7 @@ export async function runDaemon(options) {
     const debounceMs = options.debounceMs ?? envInt("VIBE_WORKBENCH_DEBOUNCE_MS", 2_000, env);
     const startedAt = nowFn();
     const checkPlugin = options.isPluginEnabled ?? (() => pluginEnabled(env, { preferConfig: true }));
+    const workerFingerprint = env.VIBE_WORKBENCH_WORKER_FINGERPRINT ?? null;
     if (await disconnectRequested(root, env))
         return;
     let pluginOk = false;
@@ -82,10 +110,15 @@ export async function runDaemon(options) {
     let lastSuccessAt = null;
     let lastTrigger = null;
     let lastPluginCheck = startedAt;
+    let lastBindingCheck = Number.NEGATIVE_INFINITY;
+    let lastWatcherCheck = startedAt;
+    let bound = false;
     let currentAbort = null;
     let dirtyAt = null;
     let startupPending = true;
     let lastResult = null;
+    let lastStateBody = "";
+    let lastStatePublishedAt = startedAt;
     const stop = () => { stopped = true; currentAbort?.abort(); };
     const onSignal = () => { stopReason = "signal"; stop(); };
     process.once("SIGTERM", onSignal);
@@ -101,30 +134,41 @@ export async function runDaemon(options) {
     }));
     const watcher = options.watcher === false ? null : (options.watcher ?? makeWatcher(onChange));
     watcher?.start();
-    try {
-        await log(root, env, `start pid=${process.pid} token=${token} manager=plugin`);
-        await writeDaemonState(root, env, {
+    const publish = async (now) => {
+        const state = {
             schemaVersion: 1,
             manager: "plugin",
-            workerState: "running",
+            workerState: stopped ? "stopping" : "running",
             watcherState: watcher?.state ?? "disabled",
+            workerFingerprint,
             token,
             pid: process.pid,
             pidStartedAt: owner.pidStartedAt,
             root,
             startedAt,
-            heartbeatAt: nowFn(),
-            bound: false,
-            lastAttemptAt: null,
-            lastSuccessAt: null,
-            lastTrigger: null,
-            lastError: null,
-            halted: null,
-            cursor: 0,
-            pending: 0,
-            conflicts: 0,
-            warnings: [],
-        });
+            heartbeatAt: now,
+            bound,
+            lastAttemptAt,
+            lastSuccessAt,
+            lastTrigger,
+            lastError: lastResult?.lastError ?? null,
+            halted: lastResult?.halted ?? null,
+            cursor: lastResult?.cursor ?? 0,
+            pending: lastResult?.pending ?? 0,
+            conflicts: lastResult?.conflicts ?? 0,
+            warnings: lastResult?.warnings.slice(-50) ?? [],
+        };
+        const body = JSON.stringify({ ...state, heartbeatAt: 0 });
+        if (!shouldPublishState(lastStateBody, body, now, lastStatePublishedAt))
+            return;
+        await writeDaemonState(root, env, state);
+        lastStateBody = body;
+        lastStatePublishedAt = now;
+    };
+    try {
+        await rotateLogIfNeeded(root, env);
+        await log(root, env, `start pid=${process.pid} token=${token} manager=plugin fingerprint=${workerFingerprint ?? "unknown"}`);
+        await publish(startedAt);
         while (!stopped && (options.maxTicks === undefined || ticks < options.maxTicks)) {
             ticks++;
             const now = nowFn();
@@ -132,12 +176,15 @@ export async function runDaemon(options) {
                 stopReason = "disconnect";
                 break;
             }
-            let bound = false;
-            try {
-                bound = Boolean(await loadBinding(root, env));
-            }
-            catch (error) {
-                await log(root, env, `binding-unreadable ${String(error)}`);
+            if (now - lastBindingCheck >= BINDING_CHECK_INTERVAL_MS) {
+                lastBindingCheck = now;
+                try {
+                    bound = Boolean(await loadBinding(root, env));
+                }
+                catch (error) {
+                    bound = false;
+                    await log(root, env, `binding-unreadable ${String(error)}`);
+                }
             }
             if (!bound) {
                 stopReason = "unbound-or-unreadable";
@@ -156,6 +203,15 @@ export async function runDaemon(options) {
                 stopReason = "plugin-disabled-or-unavailable";
                 break;
             }
+            if (watcher?.recheck && now - lastWatcherCheck >= WATCHER_RECHECK_INTERVAL_MS) {
+                lastWatcherCheck = now;
+                try {
+                    watcher.recheck();
+                }
+                catch (error) {
+                    await log(root, env, `watcher-recheck-failed ${String(error)}`);
+                }
+            }
             const decision = chooseTrigger(now, { startupPending, intervalMs, debounceMs, lastPeriodic, dirtyAt });
             if (decision.clearDirty)
                 dirtyAt = null;
@@ -164,18 +220,30 @@ export async function runDaemon(options) {
                 startupPending = false;
                 lastTrigger = decision.trigger;
                 lastAttemptAt = now;
-                currentAbort = new AbortController();
-                const result = await mirror.sync(false, currentAbort.signal, 10_000);
+                let result = null;
+                for (let attempt = 0; !stopped; attempt++) {
+                    currentAbort = new AbortController();
+                    result = await mirror.sync(false, currentAbort.signal, 10_000);
+                    currentAbort = null;
+                    if (result.lastError !== "sync busy" || attempt >= BUSY_RETRY_DELAYS_MS.length)
+                        break;
+                    const delay = BUSY_RETRY_DELAYS_MS[attempt];
+                    await log(root, env, `sync-busy retry=${attempt + 1} delay=${delay}`);
+                    await sleep(delay);
+                }
                 currentAbort = null;
+                if (!result)
+                    continue;
                 lastResult = result;
+                const completedAt = nowFn();
                 if (result.ok)
-                    lastSuccessAt = now;
+                    lastSuccessAt = completedAt;
                 try {
                     await writeJsonFile(paths.result, {
                         schemaVersion: 1,
                         root,
                         trigger: decision.trigger,
-                        recordedAt: now,
+                        recordedAt: completedAt,
                         ...result,
                     });
                 }
@@ -185,28 +253,7 @@ export async function runDaemon(options) {
                 await log(root, env, `sync trigger=${decision.trigger} ok=${result.ok} error=${result.lastError ?? "none"}`);
             }
             currentAbort = null;
-            await writeDaemonState(root, env, {
-                schemaVersion: 1,
-                manager: "plugin",
-                workerState: stopped ? "stopping" : "running",
-                watcherState: watcher?.state ?? "disabled",
-                token,
-                pid: process.pid,
-                pidStartedAt: owner.pidStartedAt,
-                root,
-                startedAt,
-                heartbeatAt: now,
-                bound,
-                lastAttemptAt,
-                lastSuccessAt,
-                lastTrigger,
-                lastError: lastResult?.lastError ?? null,
-                halted: lastResult?.halted ?? null,
-                cursor: lastResult?.cursor ?? 0,
-                pending: lastResult?.pending ?? 0,
-                conflicts: lastResult?.conflicts ?? 0,
-                warnings: lastResult?.warnings.slice(-50) ?? [],
-            });
+            await publish(now);
             if (!stopped)
                 await sleep(Math.max(1, tickMs));
         }

@@ -6,7 +6,7 @@ import { workbenchHelp, workbenchOperation } from "./workbench/api.ts";
 import { ensureWorker } from "./workbench/control.ts";
 import { resolveProjectRoot } from "./workbench/paths.ts";
 
-const VERSION = "0.2.5";
+const VERSION = "0.2.6";
 
 function parseArgs(argv: string[]) {
   if (argv.includes("--version") || argv.includes("-v")) return { versionOnly: true } as const;

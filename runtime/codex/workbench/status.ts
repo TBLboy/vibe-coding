@@ -23,6 +23,8 @@ export interface DaemonState {
   manager?: "plugin";
   workerState?: "running" | "stopping";
   watcherState?: "active" | "degraded" | "disabled" | "closed";
+  /** Identifies the plugin build that started this worker; absent on legacy workers. */
+  workerFingerprint?: string | null;
   token: string;
   pid: number;
   /** Process start time; prevents a reused PID from being treated as the daemon. */
