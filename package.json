@@ -1,7 +1,7 @@
 {
   "name": "vibe-coding-codex",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "description": "Vibe Coding plugin for Codex.",
   "engines": {

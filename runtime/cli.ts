@@ -9,7 +9,7 @@ import { ensureSyncd } from "./workbench/syncd.ts";
 import { resolveProjectRoot } from "./workbench/paths.ts";
 import { migrateExplicitLegacyState } from "./workbench/device-state.ts";
 
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 const OPTIONAL_INPUT_COMMANDS = new Set([
   "workbench.status",
   "workbench.doctor",

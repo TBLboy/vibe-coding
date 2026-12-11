@@ -1,6 +1,6 @@
 {
   "name": "vibe-coding",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Vibe Coding engineering workflow for Codex with shared .vibe memory and Workbench automatic sync.",
   "author": {
     "name": "Vibe Coding"

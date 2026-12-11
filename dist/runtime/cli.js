@@ -8,7 +8,7 @@ import { registerWorkspace } from "./workbench/registry.js";
 import { ensureSyncd } from "./workbench/syncd.js";
 import { resolveProjectRoot } from "./workbench/paths.js";
 import { migrateExplicitLegacyState } from "./workbench/device-state.js";
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 const OPTIONAL_INPUT_COMMANDS = new Set([
     "workbench.status",
     "workbench.doctor",

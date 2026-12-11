@@ -15,9 +15,9 @@ test("Codex package manifests, Skill routing and version stay consistent", async
   assert.equal(marketplace.plugins[0].name, "vibe-coding");
   assert.equal(marketplace.plugins[0].source.path, ".");
   assert.equal(manifest.name, "vibe-coding");
-  assert.equal(manifest.version, "0.3.0");
+  assert.equal(manifest.version, "0.3.1");
   assert.match(skill, /^---\r?\nname: vibe-coding/m);
-  assert.match(cli, /const VERSION = "0\.3\.0"/);
+  assert.match(cli, /const VERSION = "0\.3\.1"/);
   assert.equal(manifest.hooks, undefined);
   assert.ok(!skill.includes(".vibe/v3/"));
   assert.ok(!skill.includes("operationId"));
@@ -99,7 +99,7 @@ test("compiled installation is self-contained and rooted at the branch root", as
     return JSON.parse(execFileSync(process.execPath, [script, group, action, "--input", input], { cwd: base, env, encoding: "utf8" }));
   };
   const version = JSON.parse(execFileSync(process.execPath, [script, "--version"], { cwd: base, env, encoding: "utf8" }));
-  assert.equal(version.version, "0.3.0");
+  assert.equal(version.version, "0.3.1");
   const prepared = await run("project", "prepare-init", { workspaceRoot: project });
   const initialized = await run("project", "apply-init", { workspaceRoot: project, previewToken: prepared.previewToken, userApproved: true });
   assert.equal(initialized.created.length, 7);
