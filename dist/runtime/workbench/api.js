@@ -1,16 +1,16 @@
 import { realpath, stat } from "node:fs/promises";
 import { VibeCliError, errorMessage } from "../errors.js";
-import { clearDeviceBinding, loadDeviceBinding, migrateExplicitLegacyState, migrateLegacyState, stateDir, withStateLock, boundStateDir } from "./device-state.js";
+import { clearDeviceBinding, loadDeviceBinding, migrateLegacyState, stateDir, withStateLock, boundStateDir } from "./device-state.js";
 import { loadBinding, loadCredentials, connectWorkspace } from "./binding.js";
 import { TeamMirror } from "./mirror.js";
 import { TeamError } from "./client.js";
 import { listConflicts } from "./conflicts.js";
-import { daemonStatus, stopDaemon, workerFingerprint } from "./control.js";
+import { buildIdentity } from "../build-info.js";
 import { beginDisconnect, clearDisconnect, endDisconnect, resolveProjectRoot } from "./paths.js";
 import { ensureClientId, loadRegistry, registerWorkspace, unregisterWorkspace } from "./registry.js";
-import { inspectSyncService, installSyncService, resolveSyncdScriptPath, uninstallSyncService } from "./service.js";
-import { ensureSyncd, readSyncdState, stopSyncd, syncdProcessAlive } from "./syncd.js";
-import { readLastResult, writeLastResult } from "./status.js";
+import { inspectSyncService, installSyncService, uninstallSyncService } from "./service.js";
+import { readSyncdState, stopSyncd, syncdProcessAlive } from "./syncd.js";
+import { readDaemonState, readLastResult, writeLastResult } from "./status.js";
 const RESOLUTIONS = ["keep_remote", "keep_local", "merged", "accept_delete", "keep_modified"];
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 const DEFAULT_CONNECT_BUDGET_MS = 120_000;
@@ -45,12 +45,7 @@ async function canonicalRoot(value) {
         throw new VibeCliError("PROJECT_NOT_FOUND", "workspaceRoot does not exist");
     }
     const memoryRoot = await resolveProjectRoot(root, true);
-    if (memoryRoot) {
-        await migrateExplicitLegacyState(memoryRoot);
-        return memoryRoot;
-    }
-    await migrateExplicitLegacyState(root);
-    return root;
+    return memoryRoot ?? root;
 }
 function asSummary(value) {
     return {
@@ -124,17 +119,11 @@ async function statusOperation(workspaceRoot) {
         return {
             bound: false,
             root,
-            daemon: await daemonStatus(root),
+            daemon: await readDaemonState(root),
             syncd: syncdSummary,
             service,
         };
     }
-    // Auto-register existing bound projects into the global registry and ensure syncd is alive.
-    try {
-        await registerWorkspace(root, binding);
-        await ensureSyncd();
-    }
-    catch { /* status remains readable */ }
     const mirror = new TeamMirror(root);
     let inspected = null;
     let busy = false;
@@ -154,7 +143,7 @@ async function statusOperation(workspaceRoot) {
     }
     catch { /* state is best-effort read-only */ }
     const wsSyncd = syncd?.workspaces[root] ?? null;
-    const daemon = await daemonStatus(root);
+    const daemon = await readDaemonState(root);
     return {
         bound: true,
         root,
@@ -216,7 +205,6 @@ async function connectOperation(input) {
     const binding = await loadBinding(root);
     if (binding)
         await registerWorkspace(root, binding);
-    await ensureSyncd();
     return { ...result, sync };
 }
 async function syncOperation(input) {
@@ -227,9 +215,9 @@ async function syncOperation(input) {
     const clientId = await ensureClientId();
     const budgetMs = operationBudget(input, "sync", DEFAULT_SYNC_BUDGET_MS);
     const result = await new TeamMirror(root, { budgetMs, clientId }).sync(true, undefined, budgetMs);
+    // Registering lets the sync service pick the project up; it never starts or replaces the service.
     try {
         await registerWorkspace(root, binding);
-        await ensureSyncd();
     }
     catch { /* manual sync result remains authoritative */ }
     return { root, sync: await mapResult(root, "manual", result) };
@@ -283,26 +271,16 @@ async function resolveBatchOperation(input) {
 async function disconnectOperation(input) {
     const root = await canonicalRoot(input.workspaceRoot);
     const dir = stateDir(root);
+    // The machine-level sync service keeps running for other projects; this project
+    // is unregistered and its credentials are cleared, so nothing syncs it any more.
     const marker = await beginDisconnect(root);
-    let stopped = false;
-    let revoked = false;
-    try {
-        await unregisterWorkspace(root).catch(() => { });
-        stopped = await stopDaemon(root, { timeoutMs: 8_000, killTimeoutMs: 2_000, waitForStartMs: 500 });
-        await retryStateLock(dir, async () => {
-            await migrateLegacyState(dir, await loadDeviceBinding(dir));
-            await clearDeviceBinding(dir);
-        });
-        revoked = true;
-        if (!stopped) {
-            throw new VibeCliError("DISCONNECT_INCOMPLETE", "Workbench credentials were cleared, but the sync daemon did not stop", 2);
-        }
-        return { root, bound: false, status: "disconnected" };
-    }
-    finally {
-        if (stopped && revoked)
-            await endDisconnect(root, marker);
-    }
+    await unregisterWorkspace(root).catch(() => { });
+    await retryStateLock(dir, async () => {
+        await migrateLegacyState(dir, await loadDeviceBinding(dir));
+        await clearDeviceBinding(dir);
+    });
+    await endDisconnect(root, marker);
+    return { root, bound: false, status: "disconnected" };
 }
 async function probeEndpoint(url, headers, timeoutMs = 4_000) {
     const controller = new AbortController();
@@ -320,6 +298,8 @@ async function probeEndpoint(url, headers, timeoutMs = 4_000) {
         clearTimeout(timer);
     }
 }
+/** Command that (re)installs the sync service; executable from a session where the plugin is loaded. */
+export const SERVICE_INSTALL_COMMAND = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/vibe.mjs" workbench service-install';
 async function doctorOperation(input) {
     const checks = [];
     const service = await inspectSyncService();
@@ -330,16 +310,16 @@ async function doctorOperation(input) {
         checks.push({
             name: "os_service",
             status: "warn",
-            detail: `${service.manager} service ${service.label} is not registered`,
-            remediation: "Run `node scripts/vibe.mjs workbench service-install` to register OS auto-start.",
+            detail: `${service.manager} service ${service.label} is not registered; nothing syncs in the background until it is`,
+            remediation: `Ask the user, then run \`${SERVICE_INSTALL_COMMAND}\` to register OS auto-start.`,
         });
     }
     else if (!service.matchesCurrentBuild) {
         checks.push({
             name: "os_service",
             status: "warn",
-            detail: `${service.label} points to stale entry (${service.configuredScriptPath ?? "unknown"})`,
-            remediation: "Run `node scripts/vibe.mjs workbench service-install` to refresh the OS service entry.",
+            detail: `${service.label} points to another version (${service.configuredScriptPath ?? "unknown"})`,
+            remediation: `Run \`${SERVICE_INSTALL_COMMAND}\` to move the OS service entry to the current version.`,
         });
     }
     else if (!service.loaded) {
@@ -347,29 +327,38 @@ async function doctorOperation(input) {
             name: "os_service",
             status: "warn",
             detail: `${service.label} is registered but not loaded`,
-            remediation: "Run `node scripts/vibe.mjs workbench service-install` to load and start the service.",
+            remediation: `Run \`${SERVICE_INSTALL_COMMAND}\` to load and start the service.`,
         });
     }
     else {
         checks.push({ name: "os_service", status: "pass", detail: `${service.manager} service ${service.label} registered and loaded` });
     }
+    if (service.configuredNodePath && service.nodePathExists === false) {
+        checks.push({
+            name: "service_interpreter",
+            status: "fail",
+            detail: `The interpreter recorded in the service definition no longer exists: ${service.configuredNodePath}`,
+            remediation: `Install Node again, then run \`${SERVICE_INSTALL_COMMAND}\` to record the new interpreter path.`,
+        });
+    }
     const syncd = await readSyncdState();
-    const expectedFingerprint = workerFingerprint(resolveSyncdScriptPath());
+    const expected = buildIdentity();
     const alive = Boolean(syncd && syncdProcessAlive(syncd.pid, syncd.pidStartedAt));
     if (!alive) {
         checks.push({
             name: "syncd_process",
             status: "fail",
             detail: "vibe-syncd is not running",
-            remediation: "Run `node scripts/vibe.mjs workbench service-install` or any `workbench status` command to start vibe-syncd.",
+            remediation: `Run \`${SERVICE_INSTALL_COMMAND}\` to start vibe-syncd.`,
         });
     }
-    else if (expectedFingerprint && syncd?.fingerprint && syncd.fingerprint !== expectedFingerprint) {
+    else if (syncd.version !== expected.version || (expected.buildHash !== null && syncd.buildHash !== expected.buildHash)) {
+        // Any other build, including a rebuild of the same version, needs a service reinstall.
         checks.push({
             name: "syncd_process",
             status: "warn",
-            detail: `vibe-syncd (pid ${syncd.pid}) is running an outdated build`,
-            remediation: "Run `node scripts/vibe.mjs workbench service-install` to restart vibe-syncd on the current build.",
+            detail: `vibe-syncd (pid ${syncd.pid}) runs version ${syncd.version ?? "unknown"} (build ${syncd.buildHash ?? "unknown"}); this plugin is ${expected.version ?? "unknown"} (build ${expected.buildHash ?? "unknown"})`,
+            remediation: `Run \`${SERVICE_INSTALL_COMMAND}\` to restart vibe-syncd on the installed build.`,
         });
     }
     else {
@@ -535,16 +524,4 @@ export async function workbenchOperation(action, input) {
     catch (error) {
         throw mapTeamError(error);
     }
-}
-export function workbenchHelp() {
-    return [
-        "Workbench operations: connect, status, sync, conflicts, resolve, resolve-batch, disconnect, doctor, service-install, service-uninstall",
-        "Usage: vibe.mjs workbench <operation> [--input <json-file>]",
-        "Environment: WORKBENCH_URL, WORKBENCH_KEY, VIBE_WORKBENCH_SYNC_INTERVAL_MS,",
-        "VIBE_WORKBENCH_RECONCILE_INTERVAL_MS, VIBE_WORKBENCH_DEBOUNCE_MS,",
-        "VIBE_WORKBENCH_DAEMON_BUDGET_MS, VIBE_WORKBENCH_CONNECT_BUDGET_MS,",
-        "VIBE_WORKBENCH_SYNC_BUDGET_MS, VIBE_WORKBENCH_RESOLVE_BUDGET_MS,",
-        "VIBE_WORKBENCH_DISABLE_DAEMON=1 (diagnostics), VIBE_WORKBENCH_CODEX_BIN (default codex).",
-        "Never place a Key in .vibe/, a Task, source, logs, or terminal output.",
-    ].join("\n");
 }

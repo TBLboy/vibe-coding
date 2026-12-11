@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.core.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": [
+    "runtime/**/*.ts",
+    "tests/plugin-*.test.ts"
+  ]
+}

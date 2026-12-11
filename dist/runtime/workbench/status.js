@@ -1,6 +1,6 @@
-import { codexSyncPaths, readJsonFile, writeJsonFile } from "./paths.js";
+import { syncPaths, readJsonFile, writeJsonFile } from "./paths.js";
 export async function readLastResult(root, env = process.env) {
-    const value = await readJsonFile(codexSyncPaths(root, env).result);
+    const value = await readJsonFile(syncPaths(root, env).result);
     if (!value || value.schemaVersion !== 1 || typeof value.recordedAt !== "number")
         return null;
     return value;
@@ -28,11 +28,11 @@ export async function writeLastResult(root, trigger, result, env = process.env) 
         halted: result.halted,
         phase: result.phase,
     };
-    await writeJsonFile(codexSyncPaths(root, env).result, value);
+    await writeJsonFile(syncPaths(root, env).result, value);
     return value;
 }
 export async function readDaemonState(root, env = process.env) {
-    const value = await readJsonFile(codexSyncPaths(root, env).daemon);
+    const value = await readJsonFile(syncPaths(root, env).daemon);
     if (!value || value.schemaVersion !== 1 || value.root !== root)
         return null;
     return value;

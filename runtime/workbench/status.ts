@@ -1,4 +1,4 @@
-import { codexSyncPaths, readJsonFile, writeJsonFile } from "./paths.ts";
+import { syncPaths, readJsonFile, writeJsonFile } from "./paths.ts";
 import type { SyncPhase } from "./mirror.ts";
 
 export interface SyncSummary {
@@ -29,14 +29,14 @@ export interface LastResult extends SyncSummary {
 
 export interface DaemonState {
   schemaVersion: 1;
-  manager?: "plugin" | "syncd";
   syncMode?: "sse" | "polling";
   sseState?: string;
   fallback?: "polling" | null;
   workerState?: "running" | "stopping";
   watcherState?: "active" | "degraded" | "disabled" | "closed";
-  /** Identifies the plugin build that started this worker; absent on legacy workers. */
-  workerFingerprint?: string | null;
+  /** Build identity of the running sync service. */
+  version?: string | null;
+  buildHash?: string | null;
   token: string;
   pid: number;
   /** Process start time; prevents a reused PID from being treated as the daemon. */
@@ -65,7 +65,7 @@ export interface DaemonState {
 }
 
 export async function readLastResult(root: string, env: NodeJS.ProcessEnv = process.env): Promise<LastResult | null> {
-  const value = await readJsonFile<LastResult>(codexSyncPaths(root, env).result);
+  const value = await readJsonFile<LastResult>(syncPaths(root, env).result);
   if (!value || value.schemaVersion !== 1 || typeof value.recordedAt !== "number") return null;
   return value;
 }
@@ -93,12 +93,12 @@ export async function writeLastResult(root: string, trigger: string, result: Syn
     halted: result.halted,
     phase: result.phase,
   };
-  await writeJsonFile(codexSyncPaths(root, env).result, value);
+  await writeJsonFile(syncPaths(root, env).result, value);
   return value;
 }
 
 export async function readDaemonState(root: string, env: NodeJS.ProcessEnv = process.env): Promise<DaemonState | null> {
-  const value = await readJsonFile<DaemonState>(codexSyncPaths(root, env).daemon);
+  const value = await readJsonFile<DaemonState>(syncPaths(root, env).daemon);
   if (!value || value.schemaVersion !== 1 || value.root !== root) return null;
   return value;
 }

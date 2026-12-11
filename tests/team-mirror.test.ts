@@ -16,8 +16,8 @@ const KEY = 'K'.repeat(32);
 
 async function fixture(t: { after(fn: () => Promise<void>): void }, options: { delayMs?: number; putDelayMs?: number; pageLimit?: number; failSince?:number } = {}) {
   const base = await mkdtemp(join(tmpdir(), 'mir-'));
-  const saved = process.env.CODEX_HOME;
-  process.env.CODEX_HOME = join(base, 'cfg');
+  const saved = process.env.VIBE_STATE_HOME;
+  process.env.VIBE_STATE_HOME = join(base, 'cfg');
   const root = join(base, 'proj');
   await mkdir(root);
   const docs = new Map<string, { version: number; content: string | null }>();
@@ -67,7 +67,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, options: { d
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  t.after(async () => { server.closeAllConnections(); server.close(); if (saved === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = saved; await rm(base, { recursive: true, force: true }); });
+  t.after(async () => { server.closeAllConnections(); server.close(); if (saved === undefined) delete process.env.VIBE_STATE_HOME; else process.env.VIBE_STATE_HOME = saved; await rm(base, { recursive: true, force: true }); });
   const serverUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
   await connectWorkspace(root, { serverUrl, key: KEY });
   const local = async (rel: string) => readFile(join(root, ...rel.split('/')), 'utf8');

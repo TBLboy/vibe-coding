@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
-import { lstatSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
+import { existsSync, lstatSync } from "node:fs";
+import type { Dirent } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parentDirectory, resolveMemoryRoot } from "./core/memory-root.ts";
@@ -44,18 +45,29 @@ function git(root: string, args: string[]): string | null {
   }
 }
 
-function hasMemoryDirectory(candidate: string): boolean {
+function hasDirectory(candidate: string): boolean {
   try {
-    const entry = lstatSync(resolve(candidate, ".vibe"));
+    const entry = lstatSync(resolve(candidate));
     return entry.isDirectory() && !entry.isSymbolicLink();
   } catch {
     return false;
   }
 }
 
-function unsafeMemoryPathAtOrAbove(start: string): string | null {
+function hasMemoryDirectory(candidate: string): boolean {
+  return hasDirectory(resolve(candidate, ".vibe"));
+}
+
+/** The Vibe signature: a `.vibe/` directory holding `progress.md`. Other tools also use a `.vibe` directory name. */
+function hasVibeSignature(candidate: string): boolean {
+  return hasMemoryDirectory(candidate) && existsSync(resolve(candidate, ".vibe", "progress.md"));
+}
+
+function unsafeMemoryPathAtOrAbove(start: string, stop?: string): string | null {
   let current = start;
   for (;;) {
+    // The stop directory's own entry is not inspected: the hook must stay silent above its search boundary.
+    if (stop !== undefined && current === stop) return null;
     const candidate = resolve(current, ".vibe");
     try {
       const entry = lstatSync(candidate);
@@ -69,52 +81,91 @@ function unsafeMemoryPathAtOrAbove(start: string): string | null {
   }
 }
 
-export async function inspectProject(workspaceRootInput: string): Promise<ProjectInspection> {
+export interface MemoryRootLocation {
+  workspaceRoot: string;
+  memoryRoot: string;
+  memoryExists: boolean;
+  memoryRootSource: "workspace" | "ancestor" | "git-common-root";
+  commonRoot: string | null;
+}
+
+export interface LocateMemoryRootOptions {
+  /** Predicate deciding whether a directory owns the memory root. Defaults to "has a `.vibe/` directory". */
+  isMemoryDirectory?: (candidate: string) => boolean;
+  /** A directory that is examined but above which the search never goes. */
+  boundary?: string;
+}
+
+/**
+ * The single memory-root resolver. CLI commands and the session hook all call it,
+ * so they can never disagree about which `.vibe/` belongs to a working directory:
+ * - a linked worktree shares the main worktree's `.vibe/`;
+ * - otherwise the nearest ancestor that owns `.vibe/` is used;
+ * - two different candidates (worktree copy versus ancestor) are a conflict, never a guess.
+ * When nothing owns `.vibe/`, the start directory itself is the root of a fresh project.
+ */
+export async function locateMemoryRoot(workspaceRootInput: string, options: LocateMemoryRootOptions = {}): Promise<MemoryRootLocation> {
   const workspaceRoot = await canonicalPath(workspaceRootInput);
-  const unsafeMemoryPath = unsafeMemoryPathAtOrAbove(workspaceRoot);
+  const ownsMemory = options.isMemoryDirectory ?? hasMemoryDirectory;
+  const unsafeMemoryPath = unsafeMemoryPathAtOrAbove(workspaceRoot, options.boundary);
   if (unsafeMemoryPath) {
     throw new VibeCliError("UNSAFE_PATH", `.vibe/ must be a real directory and not a symbolic link: ${unsafeMemoryPath}`);
   }
-  const gitRoot = git(workspaceRoot, ["rev-parse", "--show-toplevel"]);
   const commonDir = git(workspaceRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   const gitDir = git(workspaceRoot, ["rev-parse", "--path-format=absolute", "--git-dir"]);
-  const isRepo = gitRoot !== null && commonDir !== null;
   const commonRoot = commonDir ? resolve(commonDir, "..") : null;
-  const isWorktree = Boolean(gitDir && commonDir && gitDir !== commonDir);
-
   if (commonRoot) {
-    const unsafeCommonMemoryPath = unsafeMemoryPathAtOrAbove(commonRoot);
+    const unsafeCommonMemoryPath = unsafeMemoryPathAtOrAbove(commonRoot, options.boundary);
     if (unsafeCommonMemoryPath) {
       throw new VibeCliError("UNSAFE_PATH", `.vibe/ must be a real directory and not a symbolic link: ${unsafeCommonMemoryPath}`);
     }
   }
 
-  let memoryRoot = workspaceRoot;
-  let memoryRootSource: ProjectInspection["memoryRootSource"] = "workspace";
-  const nearest = resolveMemoryRoot(workspaceRoot, hasMemoryDirectory);
-  if (commonRoot && hasMemoryDirectory(commonRoot) && hasMemoryDirectory(nearest) && await canonicalPath(nearest) !== await canonicalPath(commonRoot)) {
+  const nearest = resolveMemoryRoot(workspaceRoot, ownsMemory, options.boundary);
+  const nearestOwns = nearest !== workspaceRoot || ownsMemory(nearest);
+  const commonOwns = Boolean(commonRoot && ownsMemory(commonRoot));
+  if (commonOwns && nearestOwns && await canonicalPath(nearest) !== await canonicalPath(commonRoot!)) {
     throw new VibeCliError("MEMORY_ROOT_CONFLICT", "Workspace and Git common repository contain different .vibe roots; choose the authoritative project root explicitly");
   }
-  if (commonRoot && hasMemoryDirectory(commonRoot)) {
-    memoryRoot = commonRoot;
-    memoryRootSource = "git-common-root";
-  } else {
-    memoryRoot = nearest;
-    if (memoryRoot !== workspaceRoot) memoryRootSource = "ancestor";
-  }
-  memoryRoot = await canonicalPath(memoryRoot);
 
-  const agentsPath = resolve(memoryRoot, "AGENTS.md");
+  let memoryRoot = nearest;
+  let memoryRootSource: MemoryRootLocation["memoryRootSource"] = "workspace";
+  if (commonOwns) {
+    memoryRoot = commonRoot!;
+    memoryRootSource = "git-common-root";
+  } else if (nearestOwns && nearest !== workspaceRoot) {
+    memoryRootSource = "ancestor";
+  }
+  const canonicalNearest = await canonicalPath(nearest);
+  return {
+    workspaceRoot,
+    memoryRoot: commonOwns ? await canonicalPath(commonRoot!) : canonicalNearest,
+    memoryExists: commonOwns || nearestOwns,
+    memoryRootSource,
+    commonRoot,
+  };
+}
+
+export interface ProjectInspection extends MemoryRootLocation {
+  git: { isRepo: boolean; isWorktree: boolean; commonRoot: string | null };
+  agentsMd: { path: string; exists: boolean; managementBlockPresent: boolean };
+  warnings: string[];
+}
+
+export async function inspectProject(workspaceRootInput: string): Promise<ProjectInspection> {
+  const location = await locateMemoryRoot(workspaceRootInput);
+  const isRepo = location.commonRoot !== null;
+  const gitDir = isRepo ? git(location.workspaceRoot, ["rev-parse", "--path-format=absolute", "--git-dir"]) : null;
+  const commonDir = isRepo ? git(location.workspaceRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"]) : null;
+
+  const agentsPath = resolve(location.memoryRoot, "AGENTS.md");
   const agentsExists = await exists(agentsPath);
   if (agentsExists) await assertNoSymlinkComponents(agentsPath);
   const agentsText = agentsExists ? await readFile(agentsPath, "utf8") : "";
 
   return {
-    workspaceRoot,
-    memoryRoot,
-    memoryExists: hasMemoryDirectory(memoryRoot),
-    memoryRootSource,
-    git: { isRepo, isWorktree, commonRoot },
+    ...location,
+    git: { isRepo, isWorktree: Boolean(gitDir && commonDir && gitDir !== commonDir), commonRoot: location.commonRoot },
     agentsMd: {
       path: agentsPath,
       exists: agentsExists,
@@ -122,6 +173,94 @@ export async function inspectProject(workspaceRootInput: string): Promise<Projec
     },
     warnings: [],
   };
+}
+
+export type RequirementsIndexIssueKind = "missing_row" | "orphan_row" | "broken_table" | "duplicate_id" | "missing_index";
+
+export interface RequirementsIndexIssue {
+  kind: RequirementsIndexIssueKind;
+  /** Requirement id the issue is about, when it has one. */
+  id?: string;
+  detail: string;
+}
+
+export interface RequirementsIndexReport {
+  memoryRoot: string;
+  consistent: boolean;
+  documents: string[];
+  rows: string[];
+  issues: RequirementsIndexIssue[];
+}
+
+const INDEX_ROW = /^\|(.*)\|\s*$/u;
+
+/**
+ * Check that `.vibe/requirements/README.md` and the requirement documents agree:
+ * every document has exactly one index row, every row has a document, the table is
+ * one contiguous block and no id appears twice.
+ */
+export function evaluateRequirementsIndex(indexMarkdown: string | null, documentIds: string[]): RequirementsIndexReport {
+  const documents = [...documentIds].sort();
+  const issues: RequirementsIndexIssue[] = [];
+  const rows: string[] = [];
+  if (indexMarkdown === null) {
+    if (documents.length > 0) issues.push({ kind: "missing_index", detail: ".vibe/requirements/README.md is missing" });
+    return { memoryRoot: "", consistent: issues.length === 0, documents, rows, issues };
+  }
+  const lines = indexMarkdown.split(/\r?\n/u);
+  const tableLines = lines.flatMap((line, index) => (INDEX_ROW.test(line.trim()) ? [index + 1] : []));
+  if (tableLines.length > 0) {
+    for (let i = 1; i < tableLines.length; i++) {
+      if (tableLines[i] !== tableLines[i - 1] + 1) {
+        issues.push({ kind: "broken_table", detail: `Index table is split by non-table lines between lines ${tableLines[i - 1]} and ${tableLines[i]}` });
+        break;
+      }
+    }
+  }
+  const dataLines = tableLines.slice(2);
+  const seen = new Set<string>();
+  for (const lineNumber of dataLines) {
+    const cells = lines[lineNumber - 1]!.trim().slice(1, -1).split("|").map(cell => cell.trim());
+    const id = cells[0] ?? "";
+    if (!id) {
+      issues.push({ kind: "broken_table", detail: `Index line ${lineNumber} has no ID cell` });
+      continue;
+    }
+    rows.push(id);
+    if (seen.has(id)) issues.push({ kind: "duplicate_id", id, detail: `Index has more than one row for ${id}` });
+    seen.add(id);
+  }
+  for (const id of documents) {
+    if (!seen.has(id)) issues.push({ kind: "missing_row", id, detail: `.vibe/requirements/${id}.md has no index row` });
+  }
+  for (const id of seen) {
+    if (!documents.includes(id)) issues.push({ kind: "orphan_row", id, detail: `Index row ${id} has no .vibe/requirements/${id}.md` });
+  }
+  return { memoryRoot: "", consistent: issues.length === 0, documents, rows, issues };
+}
+
+/** Consistency of the requirements index; throws INDEX_INCONSISTENT when a problem is found. */
+export async function checkRequirementsIndex(workspaceRootInput: string): Promise<RequirementsIndexReport> {
+  const location = await locateMemoryRoot(workspaceRootInput);
+  const dir = resolve(location.memoryRoot, ".vibe", "requirements");
+  let indexMarkdown: string | null = null;
+  try { indexMarkdown = await readFile(resolve(dir, "README.md"), "utf8"); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  let entries: Dirent[] = [];
+  try { entries = await readdir(dir, { withFileTypes: true }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  const documentIds = entries.filter(entry => entry.isFile() && entry.name.endsWith(".md") && entry.name !== "README.md").map(entry => entry.name.slice(0, -3));
+  const report = evaluateRequirementsIndex(indexMarkdown, documentIds);
+  if (!report.consistent) {
+    throw new VibeCliError("INDEX_INCONSISTENT", "Requirements index is inconsistent", 2, {
+      memoryRoot: location.memoryRoot,
+      consistent: false,
+      documents: report.documents,
+      rows: report.rows,
+      issues: report.issues,
+    });
+  }
+  return { ...report, memoryRoot: location.memoryRoot };
 }
 
 async function loadTemplate(type: string): Promise<Template> {

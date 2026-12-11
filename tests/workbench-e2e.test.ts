@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { once } from "node:events";
@@ -10,6 +10,8 @@ import { connectWorkspace } from "../runtime/workbench/binding.ts";
 import { TeamMirror } from "../runtime/workbench/mirror.ts";
 import { listConflicts } from "../runtime/workbench/conflicts.ts";
 import { boundStateDir, stateDir } from "../runtime/workbench/device-state.ts";
+import { readLastResult } from "../runtime/workbench/status.ts";
+import { runSyncd } from "../runtime/workbench/syncd.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const SERVER = process.env.VIBE_WORKBENCH_SERVER
@@ -20,14 +22,14 @@ const SERVER = process.env.VIBE_WORKBENCH_SERVER
     ?? resolve(repoRoot, "..", "vibe-coding-workbench", "server", "main.ts");
 const ADMIN = "e".repeat(40);
 
-test("Codex CLI and worker converge through a real Workbench: sync, conflict, delete", { skip: !existsSync(SERVER), timeout: 150000 }, async (t) => {
+test("Claude Code CLI and sync service converge through a real Workbench: sync, conflict, delete", { skip: existsSync(SERVER) ? false : "no Workbench server checkout found next to the plugin; set VIBE_WORKBENCH_SERVER to its directory to run this test", timeout: 150000 }, async (t) => {
   const base = await mkdtemp(join(tmpdir(), "wb-e2e-"));
-  const home = join(base, "codex-home");
+  const home = join(base, "state-home");
   await mkdir(home, { recursive: true });
-  const savedHome = process.env.CODEX_HOME;
-  process.env.CODEX_HOME = home;
+  const savedHome = process.env.VIBE_STATE_HOME;
+  process.env.VIBE_STATE_HOME = home;
   t.after(async () => {
-    if (savedHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = savedHome;
+    if (savedHome === undefined) delete process.env.VIBE_STATE_HOME; else process.env.VIBE_STATE_HOME = savedHome;
   });
   const child = spawn(process.execPath, ["--experimental-strip-types", SERVER], {
     env: { ...process.env, TEAM_DB_PATH: join(base, "w.sqlite"), TEAM_PORT: "0", WORKBENCH_ADMIN_TOKEN: ADMIN },
@@ -56,7 +58,7 @@ test("Codex CLI and worker converge through a real Workbench: sync, conflict, de
 
   const cli = join(repoRoot, "scripts", "vibe.mjs");
   const input = join(base, "input.json");
-  const cliEnv = { ...process.env, CODEX_HOME: home, VIBE_WORKBENCH_DISABLE_DAEMON: "1" };
+  const cliEnv = { ...process.env, VIBE_STATE_HOME: home };
   const run = async (group: string, action: string, data: object) => {
     await writeFile(input, JSON.stringify(data));
     return JSON.parse((await import("node:child_process")).execFileSync(process.execPath, [cli, group, action, "--input", input], { env: cliEnv, encoding: "utf8" }));
@@ -69,6 +71,8 @@ test("Codex CLI and worker converge through a real Workbench: sync, conflict, de
   assert.equal(connected.sync.ok, true, String(connected.sync.lastError));
   assert.match(await readFile(join(fresh, "AGENTS.md"), "utf8"), /VIBE-PROJECT-GENERAL/);
   assert.ok(existsSync(join(fresh, ".vibe", "progress.md")));
+  // The CLI never starts or replaces the sync service: only the OS service manager does that.
+  assert.deepEqual((await readdir(home)).sort(), ["projects", "sync-registry.json"], "connect leaves project state and the registry, and starts no service");
 
   const observer = join(base, "observer");
   await mkdir(observer);
@@ -78,11 +82,13 @@ test("Codex CLI and worker converge through a real Workbench: sync, conflict, de
   assert.match(await readFile(join(observer, "AGENTS.md"), "utf8"), /VIBE-PROJECT-GENERAL/);
 
   await mkdir(join(fresh, ".vibe", "docs"), { recursive: true });
-  await writeFile(join(fresh, ".vibe", "docs", "worker.md"), "worker output\n");
-  const { runDaemon } = await import("../runtime/workbench/daemon.ts");
-  await runDaemon({ root: fresh, env: { ...cliEnv, CODEX_HOME: home }, isPluginEnabled: async () => true, intervalMs: 10, tickMs: 10, maxTicks: 1, watcher: false });
+  await writeFile(join(fresh, ".vibe", "docs", "background.md"), "synced in the background\n");
+  // The service reads the registry that `connect` wrote; nothing had to start it for this project.
+  await runSyncd({ env: cliEnv, tickMs: 10, pollIntervalMs: 0, reconcileIntervalMs: 0, maxTicks: 2, enableWatchers: false, enableSse: false });
   assert.equal((await observerMirror.sync(true)).ok, true);
-  assert.equal(await readFile(join(observer, ".vibe", "docs", "worker.md"), "utf8"), "worker output\n");
+  assert.equal(await readFile(join(observer, ".vibe", "docs", "background.md"), "utf8"), "synced in the background\n");
+  assert.equal((await readLastResult(await realpath(fresh), cliEnv))?.trigger, "startup");
+  assert.equal(existsSync(join(home, "syncd", "syncd.json")), false, "a service that ran to its tick limit removes its state file");
 
   const a = join(base, "a"), b = join(base, "b");
   await mkdir(a); await mkdir(b);
@@ -125,5 +131,14 @@ test("Codex CLI and worker converge through a real Workbench: sync, conflict, de
   assert.equal((await bm.sync(true)).ok, true);
   assert.equal((await am.sync(true)).ok, true);
   await assert.rejects(() => readFile(join(a, ".vibe", "docs", "shared.md")));
-  assert.ok(stateDir(await realpath(b)).startsWith(join(home, "vibe-worklog")));
+  assert.ok(stateDir(await realpath(b), cliEnv).startsWith(join(home, "projects")), "device-private state lives under the state root, outside the project");
+
+  const disconnected = await run("workbench", "disconnect", { workspaceRoot: b });
+  assert.equal(disconnected.status, "disconnected");
+  const after = await run("workbench", "status", { workspaceRoot: b });
+  assert.equal(after.bound, false);
+  assert.equal(after.daemon, null, "no per-project worker state is left behind");
+  for (const name of ["syncd.json", "syncd.lock"]) {
+    assert.equal(existsSync(join(home, "syncd", name)), false, `disconnect must not start the sync service (${name})`);
+  }
 });

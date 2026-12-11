@@ -1,37 +1,57 @@
-# Decisions
+# 决策
 
-## D-001: Branch root is the plugin root
+完整的设计取舍见 `docs/claude-code/DESIGN.md`。这里记录实现层面的决定。
 
-**Status:** accepted
+## D-101：分支根就是插件根
 
-The branch root is the single source, install, and build root. `.codex-plugin/` holds manifest metadata; it is not a nested project root. `skills/`, `runtime/`, `scripts/`, `tests/`, `schemas/`, `shared/`, and `docs/` sit directly under the branch root.
+**状态：** 已接受
 
-## D-002: One runtime, no compatibility layer
+分支根是唯一的源码、安装和构建根。`.claude-plugin/` 放清单，`skills/`、`hooks/`、`context/`、`agents/`、`runtime/`、`scripts/`、`tests/`、`schemas/`、`shared/`、`docs/` 直接位于分支根下。
 
-**Status:** accepted
+## D-102：一份运行时，服务本宿主
 
-Only the Codex implementation is maintained here. There is no second host runtime, no adapter namespace, no host-selection router, and no placeholder wrapper for another implementation. Product capabilities that are genuinely shared remain in `runtime/core/`, `shared/team-contracts/`, and `schemas/`; compatibility-only code is removed.
+**状态：** 已接受
 
-## D-003: Workbench state is Codex-scoped
+本分支只维护 Claude Code 宿主的实现。与宿主无关的能力（Task 状态机、证据规则、Workbench 同步协议、共享契约）沿用既有代码；不保留其他宿主的运行时、适配层、启用探测或标识。
 
-**Status:** accepted
+## D-103：设备状态按宿主隔离
 
-Device-private state is keyed by the canonical project root and stored under `$CODEX_HOME/vibe-worklog/<root-hash>/`. The default is `~/.codex/vibe-worklog/<root-hash>/`. Binding and credentials are never written into `.vibe/` or another shared asset tree.
+**状态：** 已接受
 
-## D-004: Legacy migration is explicit
+设备状态放在 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/vibe-worklog/`，由 `stateHome(env)` 统一解析，可用 `VIBE_STATE_HOME` 覆盖。回执的 owner 为 `claude`。本插件不读取、不推断其他宿主插件的状态目录；Vibe Task 不能跨宿主续做。绑定与凭据永不写进 `.vibe/`。
 
-**Status:** accepted
+## D-104：同步服务只由 service-install 启动
 
-The CLI does not infer an old state directory. An operator must set `VIBE_WORKBENCH_LEGACY_STATE_DIR` to an absolute per-project directory. Migration copies only missing entries, leaves existing Codex state untouched, and records a completion marker.
+**状态：** 已接受
 
-## D-005: Task and review contracts stay stable
+除 `workbench service-install` 和系统服务管理器外，任何命令都不启动、不替换后台同步服务。某个工程停止同步的途径是 `workbench disconnect` 或 `workbench service-uninstall`。运行时不判断“插件是否启用”。
 
-**Status:** accepted
+## D-105：系统服务运行状态根下的稳定副本
 
-This cleanup changes packaging and host boundaries, not the public Task schema, transition semantics, evidence freshness rules, or reviewer digest binding. Any future change to those contracts requires a new requirement baseline and regression evidence.
+**状态：** 已接受
 
-## D-006: Release output is generated at the root
+`service-install` 把构建产物复制到 `<状态根>/runtime/<版本>/`，服务定义指向这份副本。安装前核对已有服务定义的归属，不属于本插件时拒绝安装，不卸载、不覆盖。macOS 的服务名是 `com.vibe-coding.claude.syncd`，Windows 的任务名是 `VibeCodingClaudeSyncd`。
 
-**Status:** accepted
+## D-106：记忆根只有一个解析器
 
-`npm run build` compiles `runtime/cli.ts` and its import graph into root-level `dist/`, copies the engineering template, and verifies manifest/Skill/CLI version agreement. The installed release has no runtime npm dependency.
+**状态：** 已接受
+
+`locateMemoryRoot`（`runtime/project.ts`）是唯一的解析器：git 主工作树优先，其次向上最近的带 `.vibe/` 的目录，两者不同即冲突。hook 额外要求 `.vibe/progress.md` 存在，并且不越过用户主目录。
+
+## D-107：hook 是 CLI 的只读子命令
+
+**状态：** 已接受
+
+SessionStart hook 以 exec form 调用 `node scripts/vibe.mjs hook session-start`，只依赖 Node 一种运行时，stdout 只输出纯 ASCII JSON。hook 失败时会话照常进行。
+
+## D-108：构建产物入库
+
+**状态：** 已接受
+
+Claude Code 安装插件时不执行构建，所以 `dist/` 入库。`npm run build` 校验清单、`package.json` 与 CLI 的版本一致，并写入构建身份 `dist/runtime/build-info.json`。测试会检查入库的 `dist/` 是否与源码一致。
+
+## D-109：Task 与审查契约保持不变
+
+**状态：** 已接受
+
+本次迁移改变的是宿主外壳与设备状态的位置。Task 的数据契约、状态迁移、证据新鲜度规则和 reviewer 摘要绑定保持不变；reviewer 的输出格式与 `task apply-review` 的校验规则对齐。修改这些契约需要新的需求基线和回归证据。

@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/vibe.mjs", "hook", "session-start"],
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,8 +1,8 @@
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Mode } from "./core/policy.ts";
 import { PROJECT_SKILL_ROOT } from "../shared/team-contracts/layout.ts";
 import { VibeCliError } from "./errors.ts";
+import { stateHome } from "./workbench/device-state.ts";
 import { createJsonFile, exists, fileDigest, isWithin, readJsonFile, replaceJsonFile, sha256 } from "./paths.ts";
 
 export interface ReviewReceipt {
@@ -14,7 +14,7 @@ export interface ReviewReceipt {
 
 export interface TaskReceipt {
   version: 1;
-  owner: "codex";
+  owner: "claude";
   memoryRootDigest: string;
   taskId: string;
   policy: Mode;
@@ -22,24 +22,20 @@ export interface TaskReceipt {
   review?: ReviewReceipt;
 }
 
-export function codexHome(): string {
-  return process.env.CODEX_HOME?.trim() || join(homedir(), ".codex");
-}
-
 export function memoryRootDigest(memoryRoot: string): string {
   return sha256(memoryRoot);
 }
 
 export function taskReceiptPath(memoryRoot: string, taskId: string): string {
-  const path = resolve(codexHome(), "vibe-coding", "task-receipts", memoryRootDigest(memoryRoot), `${taskId}.json`);
-  if ([".vibe", PROJECT_SKILL_ROOT].some(dir => isWithin(resolve(memoryRoot, dir), path))) throw new VibeCliError("UNSAFE_PATH", "CODEX_HOME receipt cannot be inside the shared asset tree");
+  const path = resolve(stateHome(), "task-receipts", memoryRootDigest(memoryRoot), `${taskId}.json`);
+  if ([".vibe", PROJECT_SKILL_ROOT].some(dir => isWithin(resolve(memoryRoot, dir), path))) throw new VibeCliError("UNSAFE_PATH", "The Task receipt cannot be inside the shared asset tree");
   return path;
 }
 
 function validateReceipt(value: unknown): value is TaskReceipt {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const receipt = value as Record<string, unknown>;
-  if (receipt.version !== 1 || receipt.owner !== "codex" || typeof receipt.memoryRootDigest !== "string" || typeof receipt.taskId !== "string" || typeof receipt.policy !== "string" || typeof receipt.taskDigest !== "string") return false;
+  if (receipt.version !== 1 || receipt.owner !== "claude" || typeof receipt.memoryRootDigest !== "string" || typeof receipt.taskId !== "string" || typeof receipt.policy !== "string" || typeof receipt.taskDigest !== "string") return false;
   if (!["fast", "balanced", "strict"].includes(receipt.policy)) return false;
   if (receipt.review !== undefined) {
     const review = receipt.review as Record<string, unknown> | null;
@@ -74,7 +70,7 @@ export async function writeTaskReceiptForRoot(memoryRoot: string, receipt: {
 }): Promise<TaskReceipt> {
   const full: TaskReceipt = {
     version: 1,
-    owner: "codex",
+    owner: "claude",
     memoryRootDigest: memoryRootDigest(memoryRoot),
     taskId: receipt.taskId,
     policy: receipt.policy,

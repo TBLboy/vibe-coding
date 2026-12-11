@@ -1,25 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { statSync } from "node:fs";
 import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join, parse, resolve } from "node:path";
-import { resolveMemoryRoot } from "../core/memory-root.ts";
+import { dirname, join, resolve } from "node:path";
+import { locateMemoryRoot } from "../project.ts";
 import { stateDir } from "./device-state.ts";
 
 const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === "ENOENT";
 
 export function digestId(value: string, length = 24): string {
   return createHash("sha256").update(value).digest("hex").slice(0, length);
-}
-
-async function isDirectory(path: string): Promise<boolean> {
-  try { return (await lstat(path)).isDirectory(); }
-  catch (error) { if (missing(error)) return false; throw error; }
-}
-
-function hasMemorySync(candidate: string): boolean {
-  try { return statSync(join(candidate, ".vibe")).isDirectory(); }
-  catch { return false; }
 }
 
 function gitOutput(cwd: string, args: string[]): string | null {
@@ -37,53 +26,26 @@ function gitOutput(cwd: string, args: string[]): string | null {
 }
 
 /**
- * Resolve the shared project memory root:
- * - canonicalize the start path;
- * - use the Git top-level as the workspace root when available;
- * - for Git worktrees, prefer the main worktree root's `.vibe/`;
- * - otherwise use the nearest ancestor containing `.vibe/`.
- *
- * A fresh project resolves to its Git top-level (or explicit non-Git root) only
- * when allowFresh is requested; binding is still required before any sync.
+ * Project root used for Workbench state and sync: the shared memory root when the
+ * project has one (resolved by the single resolver in project.ts), otherwise, for a
+ * project that is not initialized yet, the Git top-level or the start directory.
  */
 export async function resolveProjectRoot(start: string, allowFresh = false): Promise<string | null> {
-  let cwd: string;
-  try { cwd = await realpath(resolve(start)); }
+  let location: Awaited<ReturnType<typeof locateMemoryRoot>>;
+  try { location = await locateMemoryRoot(start); }
   catch { return null; }
-
-  const top = gitOutput(cwd, ["rev-parse", "--show-toplevel"]);
-  let workspace = cwd;
-  if (top) {
-    try { workspace = await realpath(top); }
-    catch { workspace = top; }
-  }
-
-  // A linked worktree shares the main worktree's .vibe/ memory root.
-  const common = gitOutput(workspace, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
-    ?? gitOutput(workspace, ["rev-parse", "--git-common-dir"]);
-  if (common) {
-    const commonRoot = resolve(workspace, common, "..");
-    if (await isDirectory(join(commonRoot, ".vibe"))) {
-      try { return await realpath(commonRoot); }
-      catch { return commonRoot; }
-    }
-  }
-
-  const memory = resolveMemoryRoot(workspace, hasMemorySync);
-  if (await isDirectory(join(memory, ".vibe"))) return memory;
-  return allowFresh ? workspace : null;
+  if (location.memoryExists) return location.memoryRoot;
+  if (!allowFresh) return null;
+  const top = gitOutput(location.workspaceRoot, ["rev-parse", "--show-toplevel"]);
+  return top ? await realpath(top).catch(() => top) : location.workspaceRoot;
 }
 
-export function codexSyncDir(realRoot: string, env: NodeJS.ProcessEnv = process.env): string {
-  return join(stateDir(realRoot, env), "codex-sync");
+export function syncDir(realRoot: string, env: NodeJS.ProcessEnv = process.env): string {
+  return join(stateDir(realRoot, env), "sync");
 }
 
-export interface CodexSyncPaths {
+export interface SyncPaths {
   dir: string;
-  sessions: string;
-  hosts: string;
-  activity: string;
-  urgent: string;
   daemon: string;
   daemonLock: string;
   disconnect: string;
@@ -91,14 +53,10 @@ export interface CodexSyncPaths {
   result: string;
 }
 
-export function codexSyncPaths(realRoot: string, env: NodeJS.ProcessEnv = process.env): CodexSyncPaths {
-  const dir = codexSyncDir(realRoot, env);
+export function syncPaths(realRoot: string, env: NodeJS.ProcessEnv = process.env): SyncPaths {
+  const dir = syncDir(realRoot, env);
   return {
     dir,
-    sessions: join(dir, "sessions"),
-    hosts: join(dir, "hosts"),
-    activity: join(dir, "activity"),
-    urgent: join(dir, "urgent"),
     daemon: join(dir, "daemon.json"),
     daemonLock: join(dir, "daemon.lock"),
     disconnect: join(dir, "disconnect.json"),
@@ -160,22 +118,22 @@ export function envInt(name: string, fallback: number, env: NodeJS.ProcessEnv = 
 /** Fail-closed marker: a disconnect is in progress and no new daemon may start. */
 export async function beginDisconnect(root: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
   const token = randomUUID();
-  await writeJsonFile(codexSyncPaths(root, env).disconnect, { schemaVersion: 1, token, requestedAt: Date.now() });
+  await writeJsonFile(syncPaths(root, env).disconnect, { schemaVersion: 1, token, requestedAt: Date.now() });
   return token;
 }
 
 export async function disconnectRequested(root: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
-  try { await lstat(codexSyncPaths(root, env).disconnect); return true; }
+  try { await lstat(syncPaths(root, env).disconnect); return true; }
   catch (error) { if (missing(error)) return false; throw error; }
 }
 
 export async function endDisconnect(root: string, token: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
-  const path = codexSyncPaths(root, env).disconnect;
+  const path = syncPaths(root, env).disconnect;
   const value = await readJsonFile<{ token?: unknown }>(path).catch(() => null);
   if (value?.token === token) await removeFile(path);
 }
 
 /** A successful explicit connect clears any stale disconnect intent. */
 export async function clearDisconnect(root: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
-  await removeFile(codexSyncPaths(root, env).disconnect);
+  await removeFile(syncPaths(root, env).disconnect);
 }

@@ -1,0 +1,13 @@
+{
+  "name": "vibe-coding-claude",
+  "owner": {
+    "name": "Vibe Coding"
+  },
+  "plugins": [
+    {
+      "name": "vibe",
+      "source": "./",
+      "description": "Vibe Coding for Claude Code: stage methods, .vibe project memory, Vibe Task and Workbench sync."
+    }
+  ]
+}

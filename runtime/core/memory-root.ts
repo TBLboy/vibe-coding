@@ -3,6 +3,7 @@
  * worktrees and sub-directories share it. The memory root is therefore the nearest
  * ancestor (including the start directory itself) that already contains `.vibe/`.
  * When no ancestor has one, the start directory is the root: a fresh project.
+ * An optional `boundary` directory is examined but the search never goes above it.
  *
  * `isMemoryDirectory` is injected so the rule is testable without touching the disk.
  * Path handling is kept dependency-free so the core stays pure; both `/` and `\` separators work.
@@ -17,11 +18,13 @@ export function parentDirectory(path: string): string {
   return /^[A-Za-z]:$/.test(parent) ? `${parent}\\` : parent; // Windows drive root "C:\"
 }
 
-export function resolveMemoryRoot(startDirectory: string, isMemoryDirectory: (candidate: string) => boolean): string {
+export function resolveMemoryRoot(startDirectory: string, isMemoryDirectory: (candidate: string) => boolean, boundary?: string): string {
   if (!startDirectory.trim()) throw new Error("startDirectory must not be empty");
   let current = startDirectory;
   for (;;) {
     if (isMemoryDirectory(current)) return current;
+    // An optional boundary (for example the home directory) is examined but never crossed.
+    if (boundary !== undefined && current === boundary) return startDirectory;
     const parent = parentDirectory(current);
     if (parent === current) return startDirectory;
     current = parent;

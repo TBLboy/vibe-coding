@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { codexStateRoot, validateDeviceBinding, withStateLock, type DeviceBinding } from "./device-state.ts";
+import { stateHome, validateDeviceBinding, withStateLock, type DeviceBinding } from "./device-state.ts";
 import { readJsonFile, writeJsonFile } from "./paths.ts";
 
 export interface RegistryEntry {
@@ -23,7 +23,7 @@ export interface SyncRegistry {
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/u;
 
 export function registryPath(env: NodeJS.ProcessEnv = process.env): string {
-  return join(codexStateRoot(env), "sync-registry.json");
+  return join(stateHome(env), "sync-registry.json");
 }
 
 function emptyRegistry(): SyncRegistry {
@@ -71,7 +71,7 @@ export async function loadRegistry(env: NodeJS.ProcessEnv = process.env): Promis
 }
 
 async function withRegistryLock<T>(env: NodeJS.ProcessEnv, work: () => Promise<T>): Promise<T> {
-  const root = codexStateRoot(env);
+  const root = stateHome(env);
   let last: unknown;
   for (let attempt = 0; attempt < 20; attempt++) {
     try {

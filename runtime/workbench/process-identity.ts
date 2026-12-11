@@ -1,8 +1,12 @@
-// Machine-local generation identifier, shared by process locks and host leases.
+// Machine-local generation identifier, shared by process locks and sync-service state.
 import { execFileSync } from "node:child_process";
 
+// `ps` formats start times and dates in the caller's locale. A service started by
+// launchd has no locale while the CLI inherits the shell's, so both must force one.
+const NEUTRAL_LOCALE: NodeJS.ProcessEnv = { ...process.env, LC_ALL: "C", LANG: "C", LC_MESSAGES: "C" };
+
 function output(bin: string, args: string[]): string {
-  return execFileSync(bin, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000, windowsHide: true }).trim();
+  return execFileSync(bin, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000, windowsHide: true, env: NEUTRAL_LOCALE }).trim();
 }
 
 export interface ProcessInfo { pid: number; ppid: number; executable: string; startedAt: string }

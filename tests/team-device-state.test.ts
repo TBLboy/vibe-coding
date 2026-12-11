@@ -1,23 +1,50 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clearDeviceBinding, loadDeviceBinding, loadKey, migrateExplicitLegacyState, saveDeviceBinding, saveKey, stateDir, validateDeviceBinding } from '../runtime/workbench/device-state.ts';
+import { clearDeviceBinding, loadDeviceBinding, loadKey, saveDeviceBinding, saveKey, stateDir, stateHome, validateDeviceBinding } from '../runtime/workbench/device-state.ts';
 
 const KEY = 'A'.repeat(32);
 const B = { workspaceId: 'ws_1', workspaceType: 'engineering-dev', serverUrl: 'https://wb.example.test:7410/' };
+const rootHash = (root: string) => createHash('sha256').update(root).digest('hex').slice(0, 16);
 
-test('state dir is outside the project and derived from the real root', () => {
-  const env = { CODEX_HOME: join(tmpdir(), 'cfg') };
-  const a = stateDir('/work/a', env), b = stateDir('/work/b', env);
-  assert.notEqual(a, b);
-  assert.ok(a.startsWith(join(tmpdir(), 'cfg', 'vibe-worklog')));
-  assert.equal(stateDir('/work/a', env), a);
+test('state home is the explicit override, else <config dir>/vibe-worklog, else the default host config dir', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'state-home-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const override = join(base, 'device-state');
+  assert.equal(stateHome({ VIBE_STATE_HOME: override }), override);
+  assert.equal(stateHome({ VIBE_STATE_HOME: `  ${override}  ` }), override, 'the override is trimmed');
+  assert.equal(stateHome({ VIBE_STATE_HOME: '', CLAUDE_CONFIG_DIR: join(base, 'cfg') }), join(base, 'cfg', 'vibe-worklog'));
+  assert.equal(stateHome({ CLAUDE_CONFIG_DIR: join(base, 'cfg') }), join(base, 'cfg', 'vibe-worklog'));
+  assert.equal(stateHome({}), join(homedir(), '.claude', 'vibe-worklog'));
 });
 
-test('explicit legacy state migration copies only missing entries once', async (t) => {
-  const base = await mkdtemp(join(tmpdir(), 'state-migrate-'));
+test('the state home is canonicalized once, so a symbolic link never reaches a state file', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'state-canonical-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const real = join(base, 'real');
+  await mkdir(real);
+  try { await symlink(real, join(base, 'link'), 'dir'); }
+  catch (error) {
+    if (process.platform !== 'win32' && (error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+    return t.skip(`symbolic links are unavailable: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  assert.equal(stateHome({ VIBE_STATE_HOME: join(base, 'link', 'nested') }), join(real, 'nested'), 'the existing part is resolved and the missing tail is kept');
+});
+
+test('state dir is outside the project, under projects/, and keyed by the first 16 hex digits of the root hash', () => {
+  const env = { VIBE_STATE_HOME: join(tmpdir(), 'device-state') };
+  const a = stateDir('/work/a', env), b = stateDir('/work/b', env);
+  assert.notEqual(a, b);
+  assert.equal(a, join(tmpdir(), 'device-state', 'projects', rootHash('/work/a')));
+  assert.equal(stateDir('/work/a', env), a);
+  assert.match(a.slice(-16), /^[0-9a-f]{16}$/u);
+});
+
+test('the removed legacy-state override is ignored: nothing is read from or copied into the state dir', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'state-legacy-'));
   t.after(() => rm(base, { recursive: true, force: true }));
   const old = join(base, 'old-state');
   const root = join(base, 'project');
@@ -25,15 +52,14 @@ test('explicit legacy state migration copies only missing entries once', async (
   await mkdir(root, { recursive: true });
   await writeFile(join(old, 'binding.json'), 'old-binding');
   await writeFile(join(old, 'manifest.json'), 'old-manifest');
-  const env = { CODEX_HOME: join(base, 'home'), VIBE_WORKBENCH_LEGACY_STATE_DIR: old };
+  const env = { VIBE_STATE_HOME: join(base, 'home'), VIBE_WORKBENCH_LEGACY_STATE_DIR: old };
   const dest = stateDir(root, env);
-  await mkdir(dest, { recursive: true });
-  await writeFile(join(dest, 'binding.json'), 'current-binding');
-  assert.equal(await migrateExplicitLegacyState(root, env), true);
-  assert.equal(await readFile(join(dest, 'binding.json'), 'utf8'), 'current-binding');
-  assert.equal(await readFile(join(dest, 'manifest.json'), 'utf8'), 'old-manifest');
-  assert.ok((await readdir(dest)).includes('.legacy-migration-complete'));
-  assert.equal(await migrateExplicitLegacyState(root, env), false);
+  assert.equal(dest, join(base, 'home', 'projects', rootHash(root)), 'the override does not move the state dir');
+  await saveDeviceBinding(dest, B);
+  assert.deepEqual((await readdir(dest)).sort(), ['binding.json']);
+  assert.deepEqual(await loadDeviceBinding(dest), { ...B, serverUrl: 'https://wb.example.test:7410' });
+  assert.deepEqual((await readdir(old)).sort(), ['binding.json', 'manifest.json'], 'the legacy directory is left untouched');
+  assert.equal(await readFile(join(old, 'binding.json'), 'utf8'), 'old-binding');
 });
 test('binding round-trips with normalized url; key stays separate and validated', async (t) => {
   const dir = join(await mkdtemp(join(tmpdir(), 'dev-state-')), 's');

@@ -1,35 +1,40 @@
-# Test Matrix
+# 测试矩阵
 
-## Commands
+## 命令
 
-| Command | Scope | Notes |
+| 命令 | 范围 | 说明 |
 |---|---|---|
-| `npm run typecheck` | Core and Codex TypeScript | Runs `tsc --noEmit` over the runtime and Codex tests |
-| `npm run test:core` | Product rules, shared contracts, Workbench, e2e | Includes Task, evidence, memory, team, and Workbench tests |
-| `npm run test:codex` | Codex package and plugin regressions | Includes package layout, Skill routing, Task lifecycle, reviewer, and worker tests |
-| `npm run verify` | Build plus typecheck plus both test groups | Required release gate |
-| `python scripts/verify-codex-schema.py` | Optional independent Draft 2020-12 schema oracle | Requires Python `jsonschema`; no host or network credentials |
+| `npm run typecheck` | `runtime/` 与 `tests/plugin-*.test.ts` | `tsc --noEmit` |
+| `npm run test:core` | 产品规则、共享契约、Workbench 端到端 | Vibe Task、证据、记忆根、团队同步 |
+| `npm run test:plugin` | Claude Code 插件的包与回归测试 | 布局、hook、CLI、状态根、同步服务 |
+| `npm run verify` | 构建、类型检查和两组测试 | 提交前的必过门槛 |
+| `python scripts/verify-task-schema.py` | 可选的独立 JSON Schema 校验 | 需要 Python 的 `jsonschema`；不使用宿主或网络凭据 |
 
-The build test uses an isolated temporary plugin copy containing only `.codex-plugin/`, `dist/`, `scripts/`, and `skills/`. It proves the branch-root package can initialize a project and complete a Task without a second runtime tree.
+测试直接导入 `runtime/` 的 TypeScript 源码。`plugin-package`、`plugin-task`、`plugin-workbench` 中经 `scripts/vibe.mjs` 调用 CLI 的用例依赖入库的 `dist/`，所以运行前要先执行 `npm run build`；`plugin-build` 会检查 `dist/` 是否与源码一致。
 
-## Coverage map
+每个测试文件在独立进程中运行，`tests/canonical-tmp.mjs` 为它分配一个私有的 `VIBE_STATE_HOME`，测试不会读写真实的用户目录。
 
-| Area | Representative tests |
+## 保证与对应的测试
+
+| 保证 | 测试 |
 |---|---|
-| Task state machine | `tests/task-machine.test.ts`, `tests/task-policy.test.ts`, `tests/codex-task.test.ts` |
-| Task records and evidence | `tests/task-record.test.ts`, `tests/artifact-evidence.test.ts` |
-| Project memory | `tests/memory-root.test.ts`, `tests/memory-policy.test.ts`, `tests/codex-project.test.ts` |
-| Package and Skill layout | `tests/codex-package.test.ts`, `tests/codex-skill-layout.test.ts`, `tests/codex-boundaries.test.ts` |
-| Engineering judgment in routed domain entries | `tests/codex-skill-layout.test.ts` checks that the business inference tests, counted conclusions, behavior-only acceptance, value criteria, change impact, fault diagnosis and reviewer verdict criteria are reachable in the packaged entry text. Assess application separately with matched before/after user scenarios and a held-out case. |
-| Strict reviewer binding | `tests/codex-review-binding.test.ts` |
-| Workbench state and sync | `tests/team-device-state.test.ts`, `tests/team-sync-plan.test.ts`, `tests/team-mirror.test.ts` (bounded pages, budget resume, backlog, batch resolve, converged-conflict cleanup), `tests/team-scan.test.ts`, `tests/team-conflicts.test.ts` |
-| Worker lifecycle and resilience | `tests/codex-workbench.test.ts`, `tests/codex-worker-resilience.test.ts` |
-| Codex CLI plus worker with a real server | `tests/workbench-e2e.test.ts` |
-| Shared protocol bytes | `shared/team-contracts/contracts-sync.test.ts` |
+| 插件结构：清单、单个 exec form 的 SessionStart hook、五个 Skill、reviewer 工具白名单、描述宽度预算、约定字数上限、安装副本可运行 | `plugin-package` |
+| hook：非 Vibe 工程零输出；需要 `.vibe/progress.md` 签名；不越过主目录；子目录和 worktree 解析到记忆根；冲突时只提示；`vibe:*` 子 Agent 不注入；纯 ASCII 输出；CLI 失败时放行 | `plugin-session-start` |
+| 需求索引检查：一致、缺行、孤儿行、断表、重复 id、缺索引 | `plugin-check-index` |
+| 状态根：默认位置、`VIBE_STATE_HOME` 覆盖、符号链接规范化、状态与回执都在工程之外 | `plugin-state-home`、`team-device-state` |
+| 构建身份与版本比较；入库的 `dist/` 与源码一致 | `plugin-build`、`plugin-worker-resilience` |
+| reviewer 的输出格式能通过 `task apply-review` 的校验 | `plugin-reviewer-contract`、`plugin-review-binding` |
+| 记忆根只有一个解析器；`project inspect` 与 Workbench 的结论一致；工程初始化先预览后写入 | `plugin-project`、`plugin-workbench`、`memory-root` |
+| 只读命令不启动进程、不写状态；`status` 不登记工程；`disconnect` 注销工程并清除凭据，不停止服务 | `plugin-workbench` |
+| 同步服务：新服务名与任务名、`--state-root`、归属检查拒绝时不写入任何内容、稳定副本、单实例、`disconnect` 后不再同步该工程 | `plugin-syncd-sse`、`plugin-workbench`、`workbench-e2e` |
+| 同步的退避、预算重试、文件监听重挂 | `plugin-worker-resilience` |
+| Vibe Task 的状态机、证据规则、策略、记录校验、回执归属 | `task-machine`、`task-policy`、`task-record`、`artifact-evidence`、`memory-policy`、`plugin-task`、`plugin-boundaries`、`plugin-release-regressions` |
+| 与 Workbench 服务端的共享契约未被修改 | `shared/team-contracts/*.test.ts`（含 SHA256SUMS 漂移守卫） |
+| 同步引擎：扫描、清单、变更流、冲突、同步计划、镜像、端到端 | `team-scan`、`team-mirror`、`team-conflicts`、`team-sync-plan`、`workbench-e2e` |
 
-## Environment limits
+## 没有自动化测试的部分
 
-`tests/workbench-e2e.test.ts` starts a real Workbench server only when it can locate one. Set `VIBE_WORKBENCH_SERVER` to the absolute server entry path to run it explicitly. If no server is available, that test is skipped and must be reported as an unverified environment boundary, not a pass.
-
-A complete release check also needs an isolated `CODEX_HOME` with no old state directory, a marketplace install from the repository root, and a CLI version/init/Task smoke test. Host-level permission and marketplace behavior are outside a TypeScript unit test and must be recorded separately.
-macOS lifecycle acceptance (2026-12-11): tested the managed marketplace install, same-version update, and uninstall in a temporary Codex profile with a real launchd job and a loopback Workbench using its own SQLite store. Checked SSE download, filesystem-triggered upload, SIGKILL recovery with a change written during downtime, update followed by another download, and byte preservation of binding, credentials, registry and project logs after removal. Desktop exit, full machine reboot and Windows are not covered by this run.
+- 在真实 Claude Code 会话里的模型行为：阶段黏性、授权判断、成果位置（设计文档 §12 的行为评测）。
+- 上下文压缩后的 hook 行为、桌面 App 里启动提示行的显示方式。
+- Windows 上的安装、计划任务、路径和编码。
+- 系统服务的真实安装与卸载（测试使用临时目录和模拟的系统命令）。

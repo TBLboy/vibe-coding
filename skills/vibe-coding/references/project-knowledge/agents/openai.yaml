@@ -1,5 +1,0 @@
-interface:
-  display_name: "Project Knowledge"
-  short_description: "Maintain durable Vibe project memory"
-policy:
-  allow_implicit_invocation: false

@@ -1,21 +1,18 @@
-import { spawn } from "node:child_process";
 import { watch } from "node:fs";
 import { appendFile, lstat, realpath, rename, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadCredentials } from "./binding.js";
-import { pluginEnabled, stopDaemon, workerFingerprint } from "./control.js";
-import { codexStateRoot } from "./device-state.js";
+import { buildIdentity } from "../build-info.js";
+import { stateHome } from "./device-state.js";
 import { createFileWatcher } from "./file-watcher.js";
 import { TeamMirror } from "./mirror.js";
 import { acquireOwnerLock, ownerAlive, readOwner, releaseOwnerLock } from "./owner-lock.js";
-import { codexSyncPaths, disconnectRequested, ensurePrivateDir, envInt, readJsonFile, removeFile, writeJsonFile } from "./paths.js";
+import { syncPaths, disconnectRequested, ensurePrivateDir, envInt, readJsonFile, removeFile, writeJsonFile } from "./paths.js";
 import { processStartIdentity } from "./process-identity.js";
 import { ensureClientId, loadRegistry, registryPath } from "./registry.js";
-import { resolveSyncdScriptPath } from "./service.js";
 import { WorkspaceSseClient } from "./sse.js";
 const defaultSleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-const PLUGIN_CHECK_INTERVAL_MS = 5_000;
 const REGISTRY_RECHECK_INTERVAL_MS = 5_000;
 const WATCHER_RECHECK_INTERVAL_MS = 5_000;
 const HEARTBEAT_WRITE_INTERVAL_MS = 15_000;
@@ -26,7 +23,7 @@ const REMOTE_COALESCE_MS = 150;
 const LOG_ROTATE_BYTES = 2 * 1024 * 1024;
 const BUSY_RETRY_DELAYS_MS = [200, 500, 1_000];
 export function syncdPaths(env = process.env) {
-    const dir = join(codexStateRoot(env), "syncd");
+    const dir = join(stateHome(env), "syncd");
     return {
         dir,
         lock: join(dir, "syncd.lock"),
@@ -317,7 +314,7 @@ class WorkspaceChannel {
             if (!result.ok || result.conflicts > 0 || trigger === "startup" || trigger === "sse-change" || trigger === "file-change") {
                 await appendSyncdLog(this.env, `sync root=${this.entry.root} trigger=${trigger} mode=${this.syncMode} ok=${result.ok} cursor=${result.cursor} conflicts=${result.conflicts} error=${result.lastError ?? "none"}`);
             }
-            const paths = codexSyncPaths(this.entry.root, this.env);
+            const paths = syncPaths(this.entry.root, this.env);
             await writeJsonFile(paths.result, {
                 schemaVersion: 1,
                 root: this.entry.root,
@@ -334,13 +331,13 @@ class WorkspaceChannel {
     async publishProjectDaemonState(now) {
         const state = {
             schemaVersion: 1,
-            manager: "syncd",
             workerState: this.closed ? "stopping" : "running",
             watcherState: this.watcher?.state ?? "disabled",
             syncMode: this.syncMode,
             sseState: this.sseState,
             fallback: this.fallback,
-            workerFingerprint: this.daemonMeta.fingerprint,
+            version: this.daemonMeta.version,
+            buildHash: this.daemonMeta.buildHash,
             token: this.daemonMeta.token,
             pid: this.daemonMeta.pid,
             pidStartedAt: this.daemonMeta.pidStartedAt,
@@ -369,7 +366,7 @@ class WorkspaceChannel {
         const body = JSON.stringify({ ...state, heartbeatAt: 0 });
         if (body === this.lastStateBody && now - this.lastStatePublishedAt < HEARTBEAT_WRITE_INTERVAL_MS)
             return;
-        await writeJsonFile(codexSyncPaths(this.entry.root, this.env).daemon, state).catch(() => { });
+        await writeJsonFile(syncPaths(this.entry.root, this.env).daemon, state).catch(() => { });
         this.lastStateBody = body;
         this.lastStatePublishedAt = now;
     }
@@ -391,29 +388,18 @@ export async function runSyncd(options = {}) {
     const reconcileIntervalMs = options.reconcileIntervalMs ?? envInt("VIBE_WORKBENCH_RECONCILE_INTERVAL_MS", DEFAULT_RECONCILE_INTERVAL_MS, env);
     const debounceMs = options.debounceMs ?? envInt("VIBE_WORKBENCH_DEBOUNCE_MS", DEFAULT_DEBOUNCE_MS, env);
     const syncBudgetMs = options.syncBudgetMs ?? envInt("VIBE_WORKBENCH_DAEMON_BUDGET_MS", 30_000, env);
-    const checkPlugin = options.isPluginEnabled ?? (() => pluginEnabled(env, { preferConfig: true }));
     const startedAt = nowFn();
-    let pluginOk = false;
-    try {
-        pluginOk = await checkPlugin();
-    }
-    catch {
-        pluginOk = false;
-    }
-    if (!pluginOk)
-        return;
+    const identity = buildIdentity();
     const paths = syncdPaths(env);
     const owner = await acquireOwnerLock(paths.lock, true, startedAt);
     if (!owner)
         return;
     const clientId = await ensureClientId(env);
-    const fingerprint = env.VIBE_WORKBENCH_WORKER_FINGERPRINT ?? workerFingerprint(resolveSyncdScriptPath(env));
     const managedBy = env.VIBE_WORKBENCH_SYNCD_MANAGED ?? null;
     const channels = new Map();
     let stopped = false;
     let stopReason = "max-ticks";
     let registryDirty = true;
-    let lastPluginCheck = startedAt;
     let lastRegistryCheck = Number.NEGATIVE_INFINITY;
     let lastStateBody = "";
     let lastStatePublishedAt = 0;
@@ -448,8 +434,6 @@ export async function runSyncd(options = {}) {
                 existing.close();
                 channels.delete(canonical);
             }
-            // Retire any legacy per-project worker before taking ownership.
-            await stopDaemon(canonical, { env, timeoutMs: 2_000, killTimeoutMs: 500 }).catch(() => { });
             channels.set(canonical, new WorkspaceChannel({
                 entry: { ...entry, root: canonical },
                 env,
@@ -464,7 +448,7 @@ export async function runSyncd(options = {}) {
                 enableSse: options.enableSse !== false,
                 fetchImpl: options.fetchImpl,
                 createMirror: options.createMirror,
-                daemonMeta: { pid: process.pid, pidStartedAt: owner.pidStartedAt, token: owner.token, fingerprint, startedAt },
+                daemonMeta: { pid: process.pid, pidStartedAt: owner.pidStartedAt, token: owner.token, ...identity, startedAt },
             }));
             await appendSyncdLog(env, `workspace-attached root=${canonical} workspaceId=${entry.workspaceId}`);
         }
@@ -486,7 +470,8 @@ export async function runSyncd(options = {}) {
             pid: process.pid,
             pidStartedAt: owner.pidStartedAt,
             token: owner.token,
-            fingerprint,
+            version: identity.version,
+            buildHash: identity.buildHash,
             clientId,
             managedBy,
             state: stopped ? "stopping" : "running",
@@ -503,24 +488,11 @@ export async function runSyncd(options = {}) {
     };
     try {
         await rotateSyncdLogIfNeeded(env);
-        await appendSyncdLog(env, `start pid=${process.pid} token=${owner.token} managedBy=${managedBy ?? "detached"} fingerprint=${fingerprint ?? "unknown"}`);
+        await appendSyncdLog(env, `start pid=${process.pid} token=${owner.token} managedBy=${managedBy ?? "detached"} version=${identity.version ?? "unknown"} buildHash=${identity.buildHash ?? "unknown"}`);
         await publishState(startedAt, true);
         while (!stopped && (options.maxTicks === undefined || ticks < options.maxTicks)) {
             ticks++;
             const now = nowFn();
-            if (now - lastPluginCheck >= PLUGIN_CHECK_INTERVAL_MS) {
-                lastPluginCheck = now;
-                try {
-                    pluginOk = await checkPlugin();
-                }
-                catch {
-                    pluginOk = false;
-                }
-                if (!pluginOk) {
-                    stopReason = "plugin-disabled-or-uninstalled";
-                    break;
-                }
-            }
             if (registryDirty || now - lastRegistryCheck >= REGISTRY_RECHECK_INTERVAL_MS) {
                 lastRegistryCheck = now;
                 await reloadRegistry();
@@ -550,6 +522,17 @@ export async function runSyncd(options = {}) {
         await releaseOwnerLock(paths.lock, owner.token);
         options.onStop?.();
     }
+}
+function parseStateRoot(argv) {
+    const index = argv.indexOf("--state-root");
+    const value = index >= 0 ? argv[index + 1] : undefined;
+    if (value === undefined)
+        return null;
+    if (!isAbsolute(value)) {
+        process.stderr.write("--state-root must be an absolute path\n");
+        process.exit(2);
+    }
+    return value;
 }
 export async function stopSyncd(env = process.env, timeoutMs = 5_000) {
     const paths = syncdPaths(env);
@@ -608,43 +591,12 @@ export async function stopSyncd(env = process.env, timeoutMs = 5_000) {
         await releaseOwnerLock(paths.lock, currentLock.token);
     return true;
 }
-export async function ensureSyncd(env = process.env) {
-    if (env.VIBE_WORKBENCH_DISABLE_DAEMON === "1") {
-        return { started: false, pid: null, reason: "disabled" };
-    }
-    if (!await pluginEnabled(env, { preferConfig: true })) {
-        return { started: false, pid: null, reason: "disabled" };
-    }
-    const script = resolveSyncdScriptPath(env);
-    const fingerprint = workerFingerprint(script);
-    const paths = syncdPaths(env);
-    const lock = await readOwner(paths.lock).catch(() => null);
-    const state = await readSyncdState(env);
-    const livePid = lock && syncdProcessAlive(lock.pid, lock.pidStartedAt)
-        ? lock.pid
-        : (state && syncdProcessAlive(state.pid, state.pidStartedAt) ? state.pid : null);
-    if (livePid !== null) {
-        const staleBuild = Boolean(fingerprint && state?.fingerprint && state.fingerprint !== fingerprint);
-        if (!staleBuild)
-            return { started: false, pid: livePid, reason: "running" };
-        if (!await stopSyncd(env))
-            return { started: false, pid: livePid, reason: "running" };
-    }
-    const args = script.endsWith(".ts") ? ["--experimental-strip-types", script] : [script];
-    const child = spawn(process.execPath, args, {
-        detached: true,
-        stdio: "ignore",
-        windowsHide: true,
-        env: {
-            ...env,
-            VIBE_WORKBENCH_SYNCD: "1",
-            ...(fingerprint ? { VIBE_WORKBENCH_WORKER_FINGERPRINT: fingerprint } : {}),
-        },
-    });
-    child.unref();
-    return { started: true, pid: child.pid ?? null, reason: "started" };
-}
-async function main() {
+/** Stop the sync service; the only way anything other than the OS service manager stops it. */
+/** Entry point of the sync service. `--state-root <dir>` is how the OS service passes the device state root. */
+async function main(argv) {
+    const stateRoot = parseStateRoot(argv);
+    if (stateRoot)
+        process.env.VIBE_STATE_HOME = stateRoot;
     try {
         await runSyncd();
     }
@@ -654,4 +606,4 @@ async function main() {
     }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-    await main();
+    await main(process.argv.slice(2));

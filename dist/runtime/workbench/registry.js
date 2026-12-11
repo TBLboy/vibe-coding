@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { codexStateRoot, validateDeviceBinding, withStateLock } from "./device-state.js";
+import { stateHome, validateDeviceBinding, withStateLock } from "./device-state.js";
 import { readJsonFile, writeJsonFile } from "./paths.js";
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/u;
 export function registryPath(env = process.env) {
-    return join(codexStateRoot(env), "sync-registry.json");
+    return join(stateHome(env), "sync-registry.json");
 }
 function emptyRegistry() {
     return { schemaVersion: 1, clientId: `vibe-${randomUUID()}`, workspaces: {} };
@@ -53,7 +53,7 @@ export async function loadRegistry(env = process.env) {
     return normalizeRegistry(raw);
 }
 async function withRegistryLock(env, work) {
-    const root = codexStateRoot(env);
+    const root = stateHome(env);
     let last;
     for (let attempt = 0; attempt < 20; attempt++) {
         try {

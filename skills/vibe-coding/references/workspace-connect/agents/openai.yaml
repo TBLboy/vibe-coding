@@ -1,5 +1,0 @@
-interface:
-  display_name: "Workspace Connect"
-  short_description: "Bind, sync, and resolve Workbench state"
-policy:
-  allow_implicit_invocation: false

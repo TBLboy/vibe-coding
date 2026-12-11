@@ -1,53 +1,45 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { acquireOwnerLock, releaseOwnerLock } from "./owner-lock.js";
 import { assertId } from "../../shared/team-contracts/binding.js";
 const TYPE = /^[a-z][a-z0-9-]{0,63}$/u;
 const KEY = /^[A-Za-z0-9_-]{32}$/u;
-export function codexStateRoot(env = process.env) {
-    const configured = env.CODEX_HOME?.trim();
-    const root = configured ? resolve(configured) : join(homedir(), '.codex');
-    return join(root, 'vibe-worklog');
+/**
+ * Device-private state root. Isolated per host: this plugin keeps its own
+ * Workbench state and never reads or infers another host's state directory.
+ * `VIBE_STATE_HOME` is the explicit override (used by tests and by the daemon).
+ */
+export function stateHome(env = process.env) {
+    const override = env.VIBE_STATE_HOME?.trim();
+    const base = override
+        ? resolve(override)
+        : join(resolve(env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), '.claude')), 'vibe-worklog');
+    return canonicalize(base);
+}
+/** Resolve the existing part of a path once, so symlinks never reach a state file. */
+function canonicalize(path) {
+    let current = path;
+    const tail = [];
+    for (;;) {
+        try {
+            return join(realpathSync(current), ...tail);
+        }
+        catch (error) {
+            if (error.code !== 'ENOENT')
+                return path;
+            const parent = dirname(current);
+            if (parent === current)
+                return path;
+            tail.unshift(basename(current));
+            current = parent;
+        }
+    }
 }
 export function stateDir(realRoot, env = process.env) {
-    return join(codexStateRoot(env), createHash('sha256').update(realRoot).digest('hex').slice(0, 16));
-}
-/**
- * Optional one-time migration input. The value is an absolute path to the old
- * per-project state directory; it is never inferred from a host-specific path.
- */
-export function explicitLegacyStateDir(env = process.env) {
-    const value = env.VIBE_WORKBENCH_LEGACY_STATE_DIR?.trim();
-    if (!value)
-        return null;
-    if (!isAbsolute(value))
-        throw new Error('VIBE_WORKBENCH_LEGACY_STATE_DIR must be an absolute path');
-    return resolve(value);
-}
-/** Copy only missing private-state entries from an explicitly supplied legacy directory. */
-export async function migrateExplicitLegacyState(realRoot, env = process.env) {
-    const source = explicitLegacyStateDir(env);
-    if (!source)
-        return false;
-    const dest = stateDir(realRoot, env);
-    if (source === dest)
-        return false;
-    const marker = join(dest, '.legacy-migration-complete');
-    if (await exists(marker) || !await exists(source))
-        return false;
-    await mkdir(dest, { recursive: true, mode: 0o700 });
-    for (const entry of await readdir(source, { withFileTypes: true })) {
-        if (entry.name === '.legacy-migration-complete')
-            continue;
-        const target = join(dest, entry.name);
-        if (await exists(target))
-            continue;
-        await cp(join(source, entry.name), target, { recursive: true, force: false, errorOnExist: true });
-    }
-    await writePrivate(dest, '.legacy-migration-complete', JSON.stringify({ source, migratedAt: Date.now() }));
-    return true;
+    return join(stateHome(env), 'projects', createHash('sha256').update(realRoot).digest('hex').slice(0, 16));
 }
 export function validateDeviceBinding(value) {
     if (typeof value !== 'object' || value === null || Array.isArray(value))

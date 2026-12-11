@@ -1,61 +1,57 @@
-# Architecture
+# 架构
 
-## Product boundary
+## 结构
 
-This repository is one Codex plugin. The branch root is the source root, package root, and installed plugin root. There is no second host adapter, no compatibility layer, and no nested plugin directory.
-
-## Runtime layers
-
-```text
-scripts/vibe.mjs
-        |
-        v
-runtime/cli.ts  --->  runtime/project.ts
-        |              runtime/task.ts ---> runtime/core/*
-        |
-        +----------->  runtime/workbench/api.ts
-                              |
-                              +--> runtime/workbench/{binding,mirror,device-state,...}
-                              +--> shared/team-contracts/*
+```
+.claude-plugin/   插件清单与 marketplace 定义
+hooks/            SessionStart hook（exec form 调用 node）
+context/          会话约定 protocol.md 与压缩尾注 compact-tail.md
+skills/           五个扁平 Skill：clarify、spec、decompose、implement、workbench
+agents/           reviewer：strict 审查用的只读子 Agent
+scripts/vibe.mjs  CLI 入口，加载 dist/runtime/cli.js
+runtime/          CLI、hook、Vibe Task、工程初始化、Workbench 同步（TypeScript）
+shared/           与 Workbench 服务端逐字节同步的契约，带 SHA256SUMS 漂移守卫
+schemas/          Vibe Task 的 JSON Schema
+dist/             构建产物（入库）
+tests/            包测试、契约测试、hook 与 CLI 测试
 ```
 
-- `runtime/cli.ts` is the command dispatcher. Every non-disconnect command with a workspace root also performs best-effort worker recovery.
-- `runtime/project.ts` resolves the project memory root and creates the local `.vibe/` template without overwriting existing project rules.
-- `runtime/task.ts` owns the public Task lifecycle. The schema and transition rules live in `runtime/core/` and `schemas/task.schema.json`.
-- `runtime/workbench/` owns binding, credentials, sync planning, mirroring, conflict handling, worker lifecycle, and device-private state.
-- `shared/team-contracts/` defines the file set, path validation, manifests, and change-feed messages shared with the Workbench service.
+## 数据流
 
-## Task contract
+```
+Claude Code ──SessionStart──▶ node scripts/vibe.mjs hook session-start
+                                  │  locateMemoryRoot(cwd, 签名, 主目录边界)
+                                  ▼
+                        context/protocol.md（{ROOT} 已替换）──▶ additionalContext
 
-A Task is optional for ordinary work and mandatory only for work that requires durable recovery, tracking, or strict review. The public Task is the only lifecycle state; the Codex receipt is a single private file used to prove ownership and bind reviewer verdicts. Operations are digest-guarded, but cross-process mutation locking is deliberately not assumed.
+Claude ──Skill──▶ skills/<stage>/SKILL.md（方法）
+       ──Bash──▶ node scripts/vibe.mjs <group> <command> --input -
+       ──Task──▶ agents/reviewer.md（只读）──▶ task apply-review
 
-The state machine is authoritative:
-
-```text
-prepare -> implement -> verify -> complete
-                         |           ^
-                         +-> review -+
+vibe-syncd（系统服务）◀── workbench service-install
+      ▲
+      └── sync-registry.json ◀── workbench connect / sync 登记工程
 ```
 
-Blocked, failed, cancelled, and stale-evidence branches are explicit transitions. A strict reviewer verdict is accepted only when both the Task digest and evidence digest match the values captured at review launch.
+## 运行时模块
 
-## Workbench contract
+| 模块 | 职责 |
+|---|---|
+| `runtime/cli.ts` | 命令解析、`--input -`、完整 help、输出契约；hook 命令失败时放行 |
+| `runtime/session-start.ts` | hook 的全部逻辑：签名判定、主目录边界、冲突提示、ASCII JSON 输出 |
+| `runtime/project.ts` | 唯一的记忆根解析器 `locateMemoryRoot`；工程初始化（先预览后写入）；需求索引检查 |
+| `runtime/task.ts`、`task-receipt.ts` | Vibe Task 生命周期与归属回执（owner 为 `claude`） |
+| `runtime/workbench/device-state.ts` | 状态根 `stateHome`、绑定与凭据、状态锁 |
+| `runtime/workbench/registry.ts` | 已登记工程的列表，后台服务据此决定同步哪些工程 |
+| `runtime/workbench/syncd.ts` | 机器级同步服务：SSE 推送、文件监听、轮询兜底、冲突记录 |
+| `runtime/workbench/service.ts` | 注册系统服务：归属检查、稳定副本、`--state-root` |
+| `runtime/workbench/api.ts` | connect、sync、conflicts、resolve、disconnect、doctor |
+| `runtime/build-info.ts` | 构建身份：版本号加运行时内容哈希 |
 
-The project owns `AGENTS.md`, `.vibe/`, and `.agents/skills/`. Device-private state never enters those shared asset trees. Binding, credentials, conflict recovery, worker metadata, and logs live under:
+## 关键不变量
 
-```text
-$CODEX_HOME/vibe-worklog/<root-hash>/
-```
-
-The worker is plugin-owned and idempotent. It provides a 10-second periodic sync and a 2-second debounce after managed file changes, independent of chats and Hooks. Change-feed pages are bounded to 25 records, and large or slow syncs checkpoint the manifest after each applied change and resume on the next pass; budget exhaustion is progress, not network failure. An unbound or disabled plugin fails closed without starting a sync.
-
-## Packaging boundary
-
-```text
-.codex-plugin/plugin.json     manifest
-skills/vibe-coding/           installed route Skill
-scripts/vibe.mjs              CLI entry
-dist/                         compiled JavaScript and copied template
-```
-
-The build compiles only the actual runtime import graph. The released JavaScript is self-contained and has no dependency on TypeScript or npm packages at runtime. `.agents/plugins/marketplace.json` points at the repository root, so installation does not search a nested package.
+- 记忆根只有一个解析器；出现两个候选时报告冲突，不做猜测。
+- hook 只读：不拿锁、不写文件、不启动进程、不联网，失败时放行。
+- 后台同步服务只有一个启动入口（`service-install`），CLI 只报告版本漂移，不替换它。
+- 系统服务指向状态根下的稳定副本，不指向插件缓存。
+- 状态根与回执都在 `.vibe/` 之外；Key 不进入 `.vibe/`、Vibe Task、日志或对话。

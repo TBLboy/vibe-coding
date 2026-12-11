@@ -116,7 +116,7 @@ function requireOwnedReceipt(inspection, taskId, taskDigest, expectedDigest, pol
     }
     return readTaskReceipt(inspection.memoryRoot, taskId).then(async (receipt) => {
         if (!receipt)
-            throw new VibeCliError("TASK_NOT_OWNED", "This Task has no Codex ownership receipt");
+            throw new VibeCliError("TASK_NOT_OWNED", "This Task has no Claude Code ownership receipt");
         if (receipt.policy !== policy) {
             throw new VibeCliError("TASK_INVALID", "Task receipt policy does not match the Task");
         }
@@ -205,7 +205,7 @@ export async function getTask(input) {
     try {
         const receipt = await readTaskReceipt(loaded.inspection.memoryRoot, input.taskId);
         if (receipt && receipt.taskDigest === loaded.taskDigest && receipt.policy === loaded.task.policy) {
-            ownership = "codex-owned";
+            ownership = "claude-owned";
             writable = true;
         }
         else if (receipt) {

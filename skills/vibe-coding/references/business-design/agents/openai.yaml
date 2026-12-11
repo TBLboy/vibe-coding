@@ -1,5 +1,0 @@
-interface:
-  display_name: "Business Design"
-  short_description: "Clarify and freeze business requirements"
-policy:
-  allow_implicit_invocation: false

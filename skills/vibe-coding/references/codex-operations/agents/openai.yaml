@@ -1,5 +1,0 @@
-interface:
-  display_name: "Codex Operations"
-  short_description: "Operate the Vibe CLI, Tasks, and Workbench"
-policy:
-  allow_implicit_invocation: false

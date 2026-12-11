@@ -34,12 +34,12 @@ test('scope is AGENTS.md plus all files under .vibe/ or .agents/skills/, any dep
   assert.deepEqual(result.warnings, []);
 });
 
-test('shared contract exposes .agents/skills and rejects legacy or unsupported Skill roots', () => {
+test('shared contract exposes .agents/skills and rejects host-private or unsupported Skill roots', () => {
   assert.equal(PROJECT_SKILL_ROOT, '.agents/skills');
   for (const path of ['AGENTS.md', '.vibe/progress.md', '.agents/skills/demo/SKILL.md', '.agents/skills/demo/references/a.md']) {
     assert.equal(validateSyncPath(path).ok, true, path);
   }
-  for (const path of ['.legacy/skill/demo/SKILL.md', '.codex/skills/demo/SKILL.md', '.agents/skills', '.vibe/.sync/manifest.json']) {
+  for (const path of ['.legacy/skill/demo/SKILL.md', '.claude/skills/demo/SKILL.md', 'skills/demo/SKILL.md', '.agents/skills', '.vibe/.sync/manifest.json']) {
     assert.equal(validateSyncPath(path).ok, false, path);
   }
 });

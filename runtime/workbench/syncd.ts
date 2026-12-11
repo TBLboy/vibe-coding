@@ -1,18 +1,16 @@
-import { spawn } from "node:child_process";
 import { watch, type FSWatcher } from "node:fs";
 import { appendFile, lstat, realpath, rename, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadCredentials } from "./binding.ts";
-import { pluginEnabled, stopDaemon, workerFingerprint } from "./control.ts";
-import { codexStateRoot } from "./device-state.ts";
+import { buildIdentity } from "../build-info.ts";
+import { stateHome } from "./device-state.ts";
 import { createFileWatcher, type WorkerFileWatcher } from "./file-watcher.ts";
 import { TeamMirror } from "./mirror.ts";
 import { acquireOwnerLock, ownerAlive, readOwner, releaseOwnerLock } from "./owner-lock.ts";
-import { codexSyncPaths, disconnectRequested, ensurePrivateDir, envInt, readJsonFile, removeFile, writeJsonFile } from "./paths.ts";
+import { syncPaths, disconnectRequested, ensurePrivateDir, envInt, readJsonFile, removeFile, writeJsonFile } from "./paths.ts";
 import { processStartIdentity } from "./process-identity.ts";
 import { ensureClientId, loadRegistry, registryPath, type RegistryEntry } from "./registry.ts";
-import { resolveSyncdScriptPath } from "./service.ts";
 import { WorkspaceSseClient, type SseEvent, type SseStatus } from "./sse.ts";
 import type { DaemonState, SyncSummary } from "./status.ts";
 
@@ -56,7 +54,8 @@ export interface SyncdState {
   pid: number;
   pidStartedAt: string | null;
   token: string;
-  fingerprint: string | null;
+  version: string | null;
+  buildHash: string | null;
   clientId: string;
   managedBy: string | null;
   state: "running" | "stopping";
@@ -75,7 +74,6 @@ export interface SyncdOptions {
   debounceMs?: number;
   syncBudgetMs?: number;
   maxTicks?: number;
-  isPluginEnabled?: () => Promise<boolean>;
   createMirror?: (root: string, clientId: string) => { sync(force?: boolean, signal?: AbortSignal, budgetMs?: number): Promise<SyncSummary> };
   enableWatchers?: boolean;
   enableSse?: boolean;
@@ -84,7 +82,6 @@ export interface SyncdOptions {
 }
 
 const defaultSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
-const PLUGIN_CHECK_INTERVAL_MS = 5_000;
 const REGISTRY_RECHECK_INTERVAL_MS = 5_000;
 const WATCHER_RECHECK_INTERVAL_MS = 5_000;
 const HEARTBEAT_WRITE_INTERVAL_MS = 15_000;
@@ -96,7 +93,7 @@ const LOG_ROTATE_BYTES = 2 * 1024 * 1024;
 const BUSY_RETRY_DELAYS_MS = [200, 500, 1_000];
 
 export function syncdPaths(env: NodeJS.ProcessEnv = process.env): SyncdPaths {
-  const dir = join(codexStateRoot(env), "syncd");
+  const dir = join(stateHome(env), "syncd");
   return {
     dir,
     lock: join(dir, "syncd.lock"),
@@ -148,7 +145,7 @@ class WorkspaceChannel {
   private readonly enableSse: boolean;
   private readonly fetchImpl?: typeof fetch;
   private readonly mirror: { sync(force?: boolean, signal?: AbortSignal, budgetMs?: number): Promise<SyncSummary> };
-  private readonly daemonMeta: { pid: number; pidStartedAt: string | null; token: string; fingerprint: string | null; startedAt: number };
+  private readonly daemonMeta: { pid: number; pidStartedAt: string | null; token: string; version: string | null; buildHash: string | null; startedAt: number };
   private watcher: WorkerFileWatcher | null = null;
   private sse: WorkspaceSseClient | null = null;
   private sseStarted = false;
@@ -182,7 +179,7 @@ class WorkspaceChannel {
     enableSse: boolean;
     fetchImpl?: typeof fetch;
     createMirror?: SyncdOptions["createMirror"];
-    daemonMeta: { pid: number; pidStartedAt: string | null; token: string; fingerprint: string | null; startedAt: number };
+    daemonMeta: { pid: number; pidStartedAt: string | null; token: string; version: string | null; buildHash: string | null; startedAt: number };
   }) {
     this.entry = input.entry;
     this.env = input.env;
@@ -398,7 +395,7 @@ class WorkspaceChannel {
         );
       }
 
-      const paths = codexSyncPaths(this.entry.root, this.env);
+      const paths = syncPaths(this.entry.root, this.env);
       await writeJsonFile(paths.result, {
         schemaVersion: 1,
         root: this.entry.root,
@@ -415,13 +412,13 @@ class WorkspaceChannel {
   private async publishProjectDaemonState(now: number): Promise<void> {
     const state: DaemonState = {
       schemaVersion: 1,
-      manager: "syncd",
       workerState: this.closed ? "stopping" : "running",
       watcherState: this.watcher?.state ?? "disabled",
       syncMode: this.syncMode,
       sseState: this.sseState,
       fallback: this.fallback,
-      workerFingerprint: this.daemonMeta.fingerprint,
+      version: this.daemonMeta.version,
+      buildHash: this.daemonMeta.buildHash,
       token: this.daemonMeta.token,
       pid: this.daemonMeta.pid,
       pidStartedAt: this.daemonMeta.pidStartedAt,
@@ -449,7 +446,7 @@ class WorkspaceChannel {
     };
     const body = JSON.stringify({ ...state, heartbeatAt: 0 });
     if (body === this.lastStateBody && now - this.lastStatePublishedAt < HEARTBEAT_WRITE_INTERVAL_MS) return;
-    await writeJsonFile(codexSyncPaths(this.entry.root, this.env).daemon, state).catch(() => {});
+    await writeJsonFile(syncPaths(this.entry.root, this.env).daemon, state).catch(() => {});
     this.lastStateBody = body;
     this.lastStatePublishedAt = now;
   }
@@ -472,26 +469,20 @@ export async function runSyncd(options: SyncdOptions = {}): Promise<void> {
   const reconcileIntervalMs = options.reconcileIntervalMs ?? envInt("VIBE_WORKBENCH_RECONCILE_INTERVAL_MS", DEFAULT_RECONCILE_INTERVAL_MS, env);
   const debounceMs = options.debounceMs ?? envInt("VIBE_WORKBENCH_DEBOUNCE_MS", DEFAULT_DEBOUNCE_MS, env);
   const syncBudgetMs = options.syncBudgetMs ?? envInt("VIBE_WORKBENCH_DAEMON_BUDGET_MS", 30_000, env);
-  const checkPlugin = options.isPluginEnabled ?? (() => pluginEnabled(env, { preferConfig: true }));
   const startedAt = nowFn();
-
-  let pluginOk = false;
-  try { pluginOk = await checkPlugin(); } catch { pluginOk = false; }
-  if (!pluginOk) return;
+  const identity = buildIdentity();
 
   const paths = syncdPaths(env);
   const owner = await acquireOwnerLock(paths.lock, true, startedAt);
   if (!owner) return;
 
   const clientId = await ensureClientId(env);
-  const fingerprint = env.VIBE_WORKBENCH_WORKER_FINGERPRINT ?? workerFingerprint(resolveSyncdScriptPath(env));
   const managedBy = env.VIBE_WORKBENCH_SYNCD_MANAGED ?? null;
   const channels = new Map<string, WorkspaceChannel>();
 
   let stopped = false;
   let stopReason = "max-ticks";
   let registryDirty = true;
-  let lastPluginCheck = startedAt;
   let lastRegistryCheck = Number.NEGATIVE_INFINITY;
   let lastStateBody = "";
   let lastStatePublishedAt = 0;
@@ -526,8 +517,6 @@ export async function runSyncd(options: SyncdOptions = {}): Promise<void> {
         existing.close();
         channels.delete(canonical);
       }
-      // Retire any legacy per-project worker before taking ownership.
-      await stopDaemon(canonical, { env, timeoutMs: 2_000, killTimeoutMs: 500 }).catch(() => {});
       channels.set(canonical, new WorkspaceChannel({
         entry: { ...entry, root: canonical },
         env,
@@ -542,7 +531,7 @@ export async function runSyncd(options: SyncdOptions = {}): Promise<void> {
         enableSse: options.enableSse !== false,
         fetchImpl: options.fetchImpl,
         createMirror: options.createMirror,
-        daemonMeta: { pid: process.pid, pidStartedAt: owner.pidStartedAt, token: owner.token, fingerprint, startedAt },
+        daemonMeta: { pid: process.pid, pidStartedAt: owner.pidStartedAt, token: owner.token, ...identity, startedAt },
       }));
       await appendSyncdLog(env, `workspace-attached root=${canonical} workspaceId=${entry.workspaceId}`);
     }
@@ -565,7 +554,8 @@ export async function runSyncd(options: SyncdOptions = {}): Promise<void> {
       pid: process.pid,
       pidStartedAt: owner.pidStartedAt,
       token: owner.token,
-      fingerprint,
+      version: identity.version,
+      buildHash: identity.buildHash,
       clientId,
       managedBy,
       state: stopped ? "stopping" : "running",
@@ -582,21 +572,12 @@ export async function runSyncd(options: SyncdOptions = {}): Promise<void> {
 
   try {
     await rotateSyncdLogIfNeeded(env);
-    await appendSyncdLog(env, `start pid=${process.pid} token=${owner.token} managedBy=${managedBy ?? "detached"} fingerprint=${fingerprint ?? "unknown"}`);
+    await appendSyncdLog(env, `start pid=${process.pid} token=${owner.token} managedBy=${managedBy ?? "detached"} version=${identity.version ?? "unknown"} buildHash=${identity.buildHash ?? "unknown"}`);
     await publishState(startedAt, true);
 
     while (!stopped && (options.maxTicks === undefined || ticks < options.maxTicks)) {
       ticks++;
       const now = nowFn();
-
-      if (now - lastPluginCheck >= PLUGIN_CHECK_INTERVAL_MS) {
-        lastPluginCheck = now;
-        try { pluginOk = await checkPlugin(); } catch { pluginOk = false; }
-        if (!pluginOk) {
-          stopReason = "plugin-disabled-or-uninstalled";
-          break;
-        }
-      }
 
       if (registryDirty || now - lastRegistryCheck >= REGISTRY_RECHECK_INTERVAL_MS) {
         lastRegistryCheck = now;
@@ -626,10 +607,15 @@ export async function runSyncd(options: SyncdOptions = {}): Promise<void> {
   }
 }
 
-export interface EnsureSyncdResult {
-  started: boolean;
-  pid: number | null;
-  reason: "started" | "running" | "disabled";
+function parseStateRoot(argv: string[]): string | null {
+  const index = argv.indexOf("--state-root");
+  const value = index >= 0 ? argv[index + 1] : undefined;
+  if (value === undefined) return null;
+  if (!isAbsolute(value)) {
+    process.stderr.write("--state-root must be an absolute path\n");
+    process.exit(2);
+  }
+  return value;
 }
 
 export async function stopSyncd(env: NodeJS.ProcessEnv = process.env, timeoutMs = 5_000): Promise<boolean> {
@@ -675,45 +661,11 @@ export async function stopSyncd(env: NodeJS.ProcessEnv = process.env, timeoutMs 
   return true;
 }
 
-export async function ensureSyncd(env: NodeJS.ProcessEnv = process.env): Promise<EnsureSyncdResult> {
-  if (env.VIBE_WORKBENCH_DISABLE_DAEMON === "1") {
-    return { started: false, pid: null, reason: "disabled" };
-  }
-  if (!await pluginEnabled(env, { preferConfig: true })) {
-    return { started: false, pid: null, reason: "disabled" };
-  }
-  const script = resolveSyncdScriptPath(env);
-  const fingerprint = workerFingerprint(script);
-  const paths = syncdPaths(env);
-  const lock = await readOwner(paths.lock).catch(() => null);
-  const state = await readSyncdState(env);
-
-  const livePid = lock && syncdProcessAlive(lock.pid, lock.pidStartedAt)
-    ? lock.pid
-    : (state && syncdProcessAlive(state.pid, state.pidStartedAt) ? state.pid : null);
-
-  if (livePid !== null) {
-    const staleBuild = Boolean(fingerprint && state?.fingerprint && state.fingerprint !== fingerprint);
-    if (!staleBuild) return { started: false, pid: livePid, reason: "running" };
-    if (!await stopSyncd(env)) return { started: false, pid: livePid, reason: "running" };
-  }
-
-  const args = script.endsWith(".ts") ? ["--experimental-strip-types", script] : [script];
-  const child = spawn(process.execPath, args, {
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true,
-    env: {
-      ...env,
-      VIBE_WORKBENCH_SYNCD: "1",
-      ...(fingerprint ? { VIBE_WORKBENCH_WORKER_FINGERPRINT: fingerprint } : {}),
-    },
-  });
-  child.unref();
-  return { started: true, pid: child.pid ?? null, reason: "started" };
-}
-
-async function main(): Promise<void> {
+/** Stop the sync service; the only way anything other than the OS service manager stops it. */
+/** Entry point of the sync service. `--state-root <dir>` is how the OS service passes the device state root. */
+async function main(argv: string[]): Promise<void> {
+  const stateRoot = parseStateRoot(argv);
+  if (stateRoot) process.env.VIBE_STATE_HOME = stateRoot;
   try {
     await runSyncd();
   } catch (error) {
@@ -722,4 +674,4 @@ async function main(): Promise<void> {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));

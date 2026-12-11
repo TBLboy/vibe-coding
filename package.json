@@ -1,24 +1,20 @@
 {
-  "name": "vibe-coding-codex",
+  "name": "vibe-coding-claude",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.1.0",
   "type": "module",
-  "description": "Vibe Coding plugin for Codex.",
+  "description": "Vibe Coding plugin for Claude Code.",
   "engines": {
     "node": ">=22.6.0"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "npm run test:core && npm run test:codex",
+    "test": "npm run test:core && npm run test:plugin",
     "test:core": "node --experimental-strip-types --import ./tests/canonical-tmp.mjs --test tests/artifact-evidence.test.ts tests/memory-policy.test.ts tests/memory-root.test.ts tests/task-machine.test.ts tests/task-policy.test.ts tests/task-record.test.ts tests/team-conflicts.test.ts tests/team-device-state.test.ts tests/team-mirror.test.ts tests/team-scan.test.ts tests/team-sync-plan.test.ts tests/workbench-e2e.test.ts shared/team-contracts/*.test.ts",
-    "test:codex": "node --experimental-strip-types --import ./tests/canonical-tmp.mjs --test tests/codex-*.test.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.codex.json",
+    "test:plugin": "node --experimental-strip-types --import ./tests/canonical-tmp.mjs --test tests/plugin-*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.plugin.json",
     "typecheck:core": "tsc --noEmit -p tsconfig.core.json",
-    "verify": "npm run build && npm run typecheck && npm run test",
-    "plugin:install": "node scripts/manage-plugin.mjs install",
-    "plugin:uninstall": "node scripts/manage-plugin.mjs uninstall",
-    "service:install": "node scripts/install-plugin.mjs",
-    "service:uninstall": "node scripts/uninstall-plugin.mjs"
+    "verify": "npm run build && npm run typecheck && npm run test"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

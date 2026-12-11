@@ -1,0 +1,10 @@
+{
+  "name": "vibe",
+  "version": "0.1.0",
+  "description": "Vibe Coding for Claude Code: stage methods, .vibe project memory, Vibe Task and Workbench sync.",
+  "author": {
+    "name": "Vibe Coding"
+  },
+  "license": "MIT",
+  "hooks": "./hooks/hooks.json"
+}
