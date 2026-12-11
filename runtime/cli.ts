@@ -3,27 +3,40 @@ import { VibeCliError, errorMessage } from "./errors.ts";
 import { applyProjectInit, inspectProject, prepareProjectInit } from "./project.ts";
 import { applyReview, getTask, startTask, transitionTaskCli } from "./task.ts";
 import { workbenchHelp, workbenchOperation } from "./workbench/api.ts";
-import { ensureWorker } from "./workbench/control.ts";
+import { loadBinding } from "./workbench/binding.ts";
+import { registerWorkspace } from "./workbench/registry.ts";
+import { ensureSyncd } from "./workbench/syncd.ts";
 import { resolveProjectRoot } from "./workbench/paths.ts";
 import { migrateExplicitLegacyState } from "./workbench/device-state.ts";
 
-const VERSION = "0.2.6";
+const VERSION = "0.3.0";
+const OPTIONAL_INPUT_COMMANDS = new Set([
+  "workbench.status",
+  "workbench.doctor",
+  "workbench.service-install",
+  "workbench.service-uninstall",
+]);
 
 function parseArgs(argv: string[]) {
   if (argv.includes("--version") || argv.includes("-v")) return { versionOnly: true } as const;
   const group = argv[0];
   const action = argv[1];
   if (!group || !action || group.startsWith("-") || action.startsWith("-")) {
-    throw new VibeCliError("INVALID_INPUT", "Usage: vibe.mjs <project|task|workbench> <command> --input <json-file>");
+    throw new VibeCliError("INVALID_INPUT", "Usage: vibe.mjs <project|task|workbench> <command> [--input <json-file>]");
   }
+  const command = `${group}.${action}`;
   const inputIndex = argv.indexOf("--input");
   if (inputIndex < 0 || !argv[inputIndex + 1]) {
+    if (OPTIONAL_INPUT_COMMANDS.has(command)) {
+      return { versionOnly: false, command, inputPath: null } as const;
+    }
     throw new VibeCliError("INVALID_INPUT", "--input <json-file> is required");
   }
-  return { versionOnly: false, command: `${group}.${action}`, inputPath: argv[inputIndex + 1] } as const;
+  return { versionOnly: false, command, inputPath: argv[inputIndex + 1] } as const;
 }
 
-async function readInput(path: string): Promise<Record<string, unknown>> {
+async function readInput(path: string | null): Promise<Record<string, unknown>> {
+  if (!path) return {};
   try {
     const value = JSON.parse(await readFile(path, "utf8"));
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("input must be an object");
@@ -51,14 +64,17 @@ export async function main(argv: string[]): Promise<number> {
     }
     command = parsed.command;
     const input = await readInput(parsed.inputPath);
-    if (command !== "workbench.disconnect" && typeof input.workspaceRoot === "string") {
-      // Codex has no in-process plugin host. Every Vibe CLI invocation is the
-      // equivalent lifecycle entry that keeps the plugin-owned worker alive.
+    if (!["workbench.disconnect", "workbench.service-install", "workbench.service-uninstall", "workbench.doctor"].includes(command) && typeof input.workspaceRoot === "string") {
+      // Best-effort registration & recovery of the machine-wide vibe-syncd daemon.
       try {
         const root = await resolveProjectRoot(input.workspaceRoot, true);
         if (root) {
           await migrateExplicitLegacyState(root);
-          await ensureWorker(root);
+          const binding = await loadBinding(root);
+          if (binding) {
+            await registerWorkspace(root, binding);
+            await ensureSyncd();
+          }
         }
       } catch { /* lifecycle recovery is best effort and never blocks the command */ }
     }
@@ -108,7 +124,11 @@ export async function main(argv: string[]): Promise<number> {
       case "workbench.sync":
       case "workbench.conflicts":
       case "workbench.resolve":
-      case "workbench.disconnect": {
+      case "workbench.resolve-batch":
+      case "workbench.disconnect":
+      case "workbench.doctor":
+      case "workbench.service-install":
+      case "workbench.service-uninstall": {
         const result = await workbenchOperation(command.slice("workbench.".length), input);
         process.stdout.write(`${JSON.stringify(success(command, result))}\n`);
         return 0;
@@ -132,5 +152,3 @@ export async function main(argv: string[]): Promise<number> {
     return cliError.exitCode;
   }
 }
-
-

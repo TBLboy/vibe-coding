@@ -61,7 +61,7 @@ async function bind(root: string, env: NodeJS.ProcessEnv): Promise<void> {
 }
 
 function summary(cursor: number, at = Date.now()): SyncSummary {
-  return { ok: true, cursor, warnings: [], lastError: null, lastSyncAt: at, pending: 0, conflicts: 0, halted: null };
+  return { ok: true, transportOk: true, needsAttention: false, cursor, warnings: [], lastError: null, lastSyncAt: at, pending: 0, pendingTotal: 0, pendingProcessed: 0, pulled: 0, pushed: 0, skipped: 0, conflicts: 0, halted: null, phase: 'complete' };
 }
 
 function git(cwd: string, args: string[]): string {

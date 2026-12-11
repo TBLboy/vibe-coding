@@ -45,6 +45,7 @@ node <plugin-root>/scripts/vibe.mjs workbench connect --input <json>
 node <plugin-root>/scripts/vibe.mjs workbench sync --input <json>
 node <plugin-root>/scripts/vibe.mjs workbench conflicts --input <json>
 node <plugin-root>/scripts/vibe.mjs workbench resolve --input <json>
+node <plugin-root>/scripts/vibe.mjs workbench resolve-batch --input <json>
 node <plugin-root>/scripts/vibe.mjs workbench disconnect --input <json>
 ```
 

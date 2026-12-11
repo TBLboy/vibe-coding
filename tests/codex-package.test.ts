@@ -15,9 +15,9 @@ test("Codex package manifests, Skill routing and version stay consistent", async
   assert.equal(marketplace.plugins[0].name, "vibe-coding");
   assert.equal(marketplace.plugins[0].source.path, ".");
   assert.equal(manifest.name, "vibe-coding");
-  assert.equal(manifest.version, "0.2.6");
+  assert.equal(manifest.version, "0.3.0");
   assert.match(skill, /^---\r?\nname: vibe-coding/m);
-  assert.match(cli, /const VERSION = "0\.2\.6"/);
+  assert.match(cli, /const VERSION = "0\.3\.0"/);
   assert.equal(manifest.hooks, undefined);
   assert.ok(!skill.includes(".vibe/v3/"));
   assert.ok(!skill.includes("operationId"));
@@ -78,6 +78,8 @@ test("compiled installation is self-contained and rooted at the branch root", as
   assert.ok(files.includes("dist/runtime/core/policy.js"));
   assert.ok(files.includes("dist/runtime/workbench/file-watcher.js"));
   assert.ok(files.includes("dist/runtime/workbench/daemon.js"));
+  assert.ok(files.includes("dist/runtime/workbench/syncd.js"));
+  assert.ok(files.includes("dist/runtime/workbench/service.js"));
   assert.ok(files.includes("dist/runtime/workbench/mirror.js"));
   assert.ok(!files.includes("hooks/hooks.json"));
   assert.ok(!files.includes("dist/runtime/workbench/hooks.js"));
@@ -97,7 +99,7 @@ test("compiled installation is self-contained and rooted at the branch root", as
     return JSON.parse(execFileSync(process.execPath, [script, group, action, "--input", input], { cwd: base, env, encoding: "utf8" }));
   };
   const version = JSON.parse(execFileSync(process.execPath, [script, "--version"], { cwd: base, env, encoding: "utf8" }));
-  assert.equal(version.version, "0.2.6");
+  assert.equal(version.version, "0.3.0");
   const prepared = await run("project", "prepare-init", { workspaceRoot: project });
   const initialized = await run("project", "apply-init", { workspaceRoot: project, previewToken: prepared.previewToken, userApproved: true });
   assert.equal(initialized.created.length, 7);

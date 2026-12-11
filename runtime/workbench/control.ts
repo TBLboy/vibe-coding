@@ -547,7 +547,8 @@ export async function stopDaemon(root: string, options: StopDaemonOptions = {}):
     identities.push({ pid, pidStartedAt: startedAt ?? null, token });
   };
   if (lock) add(lock.owner.pid, lock.owner.pidStartedAt, lock.owner.token);
-  if (state) add(state.pid, state.pidStartedAt, state.token);
+  // A syncd snapshot identifies the shared service. Only legacy project workers can be stopped here.
+  if (state && state.manager !== "syncd") add(state.pid, state.pidStartedAt, state.token);
 
   if (identities.length === 0) {
     // A starting daemon may not have written daemon.json yet; never delete a

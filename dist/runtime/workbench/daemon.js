@@ -82,6 +82,7 @@ export async function runDaemon(options) {
     const tickMs = options.tickMs ?? 1000;
     const intervalMs = options.intervalMs ?? envInt("VIBE_WORKBENCH_SYNC_INTERVAL_MS", 10_000, env);
     const debounceMs = options.debounceMs ?? envInt("VIBE_WORKBENCH_DEBOUNCE_MS", 2_000, env);
+    const syncBudgetMs = options.syncBudgetMs ?? envInt("VIBE_WORKBENCH_DAEMON_BUDGET_MS", 30_000, env);
     const startedAt = nowFn();
     const checkPlugin = options.isPluginEnabled ?? (() => pluginEnabled(env, { preferConfig: true }));
     const workerFingerprint = env.VIBE_WORKBENCH_WORKER_FINGERPRINT ?? null;
@@ -100,13 +101,14 @@ export async function runDaemon(options) {
     if (!owner)
         return;
     const token = owner.token;
-    const mirror = options.mirror ?? new TeamMirror(root, { budgetMs: 10_000 });
+    const mirror = options.mirror ?? new TeamMirror(root, { budgetMs: syncBudgetMs });
     const paths = codexSyncPaths(root, env);
     let stopped = false;
     let stopReason = "max-ticks";
     let ticks = 0;
     let lastPeriodic = startedAt;
     let lastAttemptAt = null;
+    let retryPending = false;
     let lastSuccessAt = null;
     let lastTrigger = null;
     let lastPluginCheck = startedAt;
@@ -155,7 +157,15 @@ export async function runDaemon(options) {
             halted: lastResult?.halted ?? null,
             cursor: lastResult?.cursor ?? 0,
             pending: lastResult?.pending ?? 0,
+            pendingTotal: lastResult?.pendingTotal ?? 0,
+            pendingProcessed: lastResult?.pendingProcessed ?? 0,
+            pulled: lastResult?.pulled ?? 0,
+            pushed: lastResult?.pushed ?? 0,
+            skipped: lastResult?.skipped ?? 0,
             conflicts: lastResult?.conflicts ?? 0,
+            transportOk: lastResult?.transportOk,
+            needsAttention: lastResult?.needsAttention,
+            phase: lastResult?.phase,
             warnings: lastResult?.warnings.slice(-50) ?? [],
         };
         const body = JSON.stringify({ ...state, heartbeatAt: 0 });
@@ -213,6 +223,10 @@ export async function runDaemon(options) {
                 }
             }
             const decision = chooseTrigger(now, { startupPending, intervalMs, debounceMs, lastPeriodic, dirtyAt });
+            if (retryPending) {
+                decision.trigger = "retry";
+                retryPending = false;
+            }
             if (decision.clearDirty)
                 dirtyAt = null;
             lastPeriodic = decision.lastPeriodic;
@@ -223,7 +237,7 @@ export async function runDaemon(options) {
                 let result = null;
                 for (let attempt = 0; !stopped; attempt++) {
                     currentAbort = new AbortController();
-                    result = await mirror.sync(false, currentAbort.signal, 10_000);
+                    result = await mirror.sync(false, currentAbort.signal, syncBudgetMs);
                     currentAbort = null;
                     if (result.lastError !== "sync busy" || attempt >= BUSY_RETRY_DELAYS_MS.length)
                         break;
@@ -238,6 +252,8 @@ export async function runDaemon(options) {
                 const completedAt = nowFn();
                 if (result.ok)
                     lastSuccessAt = completedAt;
+                if (result.lastError === "budget_exhausted")
+                    retryPending = true;
                 try {
                     await writeJsonFile(paths.result, {
                         schemaVersion: 1,
@@ -250,7 +266,7 @@ export async function runDaemon(options) {
                 catch (error) {
                     await log(root, env, `result-write-failed ${String(error)}`);
                 }
-                await log(root, env, `sync trigger=${decision.trigger} ok=${result.ok} error=${result.lastError ?? "none"}`);
+                await log(root, env, `sync trigger=${decision.trigger} ok=${result.ok} phase=${result.phase} pending=${result.pending} error=${result.lastError ?? "none"}`);
             }
             currentAbort = null;
             await publish(now);

@@ -38,7 +38,7 @@ async function fixture(t: test.TestContext): Promise<{ base: string; project: st
 }
 
 function summary(cursor: number, at = Date.now()): SyncSummary {
-  return { ok: true, cursor, warnings: [], lastError: null, lastSyncAt: at, pending: 0, conflicts: 0, halted: null };
+  return { ok: true, transportOk: true, needsAttention: false, cursor, warnings: [], lastError: null, lastSyncAt: at, pending: 0, pendingTotal: 0, pendingProcessed: 0, pulled: 0, pushed: 0, skipped: 0, conflicts: 0, halted: null, phase: 'complete' };
 }
 
 function fakeWatcher(): FSWatcher {
@@ -129,6 +129,47 @@ test("startup sync-busy is retried in-process with bounded backoff", async (t) =
   assert.equal(last?.ok, true);
   assert.equal(last?.trigger, "startup");
   assert.equal(observed.value?.workerFingerprint, "build-abc");
+});
+
+test("budget exhaustion resumes on the next tick instead of waiting for the periodic interval", async (t) => {
+  const f = await fixture(t);
+  let calls = 0;
+  const mirror: SyncEngine = {
+    async sync() {
+      calls++;
+      if (calls === 1) {
+        return {
+          ...summary(1),
+          ok: false,
+          transportOk: true,
+          needsAttention: true,
+          lastError: "budget_exhausted",
+          phase: "push",
+          pendingTotal: 2,
+          pendingProcessed: 1,
+          pending: 1,
+        };
+      }
+      return summary(2);
+    },
+  };
+  let clock = 0;
+  await runDaemon({
+    root: f.project,
+    env: f.env,
+    mirror,
+    isPluginEnabled: async () => true,
+    now: () => clock,
+    sleep: async (ms) => { clock += ms; },
+    tickMs: 1,
+    intervalMs: 60_000,
+    maxTicks: 3,
+    watcher: false,
+  });
+  assert.equal(calls, 2);
+  const last = await readLastResult(f.project, f.env);
+  assert.equal(last?.ok, true);
+  assert.equal(last?.trigger, "retry");
 });
 
 test("watcher remounts failed or late-created watch roots", async (t) => {

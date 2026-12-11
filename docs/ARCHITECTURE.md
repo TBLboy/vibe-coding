@@ -47,7 +47,7 @@ The project owns `AGENTS.md`, `.vibe/`, and `.agents/skills/`. Device-private st
 $CODEX_HOME/vibe-worklog/<root-hash>/
 ```
 
-The worker is plugin-owned and idempotent. It provides a 10-second periodic sync and a 2-second debounce after managed file changes, independent of chats and Hooks. An unbound or disabled plugin fails closed without starting a sync.
+The worker is plugin-owned and idempotent. It provides a 10-second periodic sync and a 2-second debounce after managed file changes, independent of chats and Hooks. Change-feed pages are bounded to 25 records, and large or slow syncs checkpoint the manifest after each applied change and resume on the next pass; budget exhaustion is progress, not network failure. An unbound or disabled plugin fails closed without starting a sync.
 
 ## Packaging boundary
 

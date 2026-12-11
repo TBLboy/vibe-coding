@@ -107,7 +107,9 @@ test("Codex CLI and worker converge through a real Workbench: sync, conflict, de
   await writeFile(join(b, ".vibe", "progress.md"), "B edit\n");
   assert.equal((await am.sync(true)).ok, true);
   const conflictResult = await bm.sync(true);
-  assert.equal(conflictResult.ok, true);
+  assert.equal(conflictResult.ok, false);
+  assert.equal(conflictResult.transportOk, true);
+  assert.equal(conflictResult.needsAttention, true);
   assert.equal(conflictResult.conflicts, 1);
   const state = await boundStateDir(await realpath(b));
   const conflicts = await listConflicts(state);

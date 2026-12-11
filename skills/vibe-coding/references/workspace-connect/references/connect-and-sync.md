@@ -41,9 +41,17 @@ Use this for project bootstrap, Key binding, local/offline initialization, sync 
 
 ## Codex specifics
 
-- The CLI entry point is `node <plugin-root>/scripts/vibe.mjs workbench <operation> --input <json>`; the six operations are `connect`, `status`, `sync`, `conflicts`, `resolve`, and `disconnect`.
+- The CLI entry point is `node <plugin-root>/scripts/vibe.mjs workbench <operation> --input <json>`; the core operations are `connect`, `status`, `sync`, `conflicts`, `resolve`, `resolve-batch`, and `disconnect`.
 - Binding, credentials, and sync state live under `$CODEX_HOME/vibe-worklog/<root-hash>/` (default `~/.codex/vibe-worklog/<root-hash>/`). For an existing installation, set `VIBE_WORKBENCH_LEGACY_STATE_DIR` to the absolute old per-project state directory. Migration copies only missing entries once; do not infer the old location.
 - There is no host `/reload` step. An authorized connect triggers the first sync and starts the plugin-owned worker. Every later Vibe CLI invocation is an idempotent worker recovery point. If first sync fails after binding, status, retry, or disconnect still operate on that canonical root; no local template is silently substituted.
 
+## Machine-wide sync daemon (vibe-syncd) and SSE
 
-
+- `vibe-syncd` is a single-instance OS-managed daemon (`launchd` on macOS, Task Scheduler on Windows) that reads `$CODEX_HOME/vibe-worklog/sync-registry.json` and manages all bound workspaces.
+- Remote changes are delivered in real time via Workbench SSE (`GET /api/workspaces/:id/events`) with `X-Vibe-Client-Id` anti-loopback and a 5-minute low-frequency reconciliation fallback. If the server does not yet support SSE (404/405/501), `vibe-syncd` automatically falls back to 10-second polling.
+- Explicit `connect`/`sync` use a 120-second default budget, `resolve` uses 60 seconds, and each daemon workspace pass uses 30 seconds. `budgetMs` or the matching `VIBE_WORKBENCH_*_BUDGET_MS` variable overrides the default. A budget boundary persists the cursor and completed writes; the daemon retries immediately rather than treating it as a network failure.
+- Read `phase`, `pendingTotal`, `pendingProcessed`, `pending`, `pulled`, and `pushed` to distinguish progress from failure. `ok` is false while unresolved conflicts remain, even when `transportOk` is true.
+- A preexisting conflict is closed after a successful sync only when the current local and remote contents are byte-identical. If the saved local snapshot differs, it stays in the device-private recovery area; new conflicts are never auto-closed in the pass that discovers them.
+- After obtaining the user's decisions, use `resolve-batch` to apply multiple paths under one lock; the daemon cannot interleave between those decisions.
+- Use `workbench doctor` to inspect OS service registration, daemon liveness, registry paths, HTTP/SSE reachability, and unresolved conflicts.
+- Use `workbench service-install` (or `npm run service:install`) when installing/updating the plugin, and `workbench service-uninstall` (or `npm run service:uninstall`) when uninstalling; uninstalling stops and removes the OS service while preserving `sync-registry.json`, credentials, and `.vibe/`.

@@ -1,20 +1,42 @@
 import { realpath, stat } from "node:fs/promises";
-import { join } from "node:path";
 import { VibeCliError, errorMessage } from "../errors.ts";
-import { clearDeviceBinding, loadDeviceBinding, migrateExplicitLegacyState, migrateLegacyState, stateDir, withStateLock } from "./device-state.ts";
-import { loadBinding, connectWorkspace, type ConnectResult } from "./binding.ts";
+import { clearDeviceBinding, loadDeviceBinding, migrateExplicitLegacyState, migrateLegacyState, stateDir, withStateLock, boundStateDir } from "./device-state.ts";
+import { loadBinding, loadCredentials, connectWorkspace, type ConnectResult } from "./binding.ts";
 import { TeamMirror } from "./mirror.ts";
 import { TeamError } from "./client.ts";
 import { listConflicts } from "./conflicts.ts";
-import { boundStateDir } from "./device-state.ts";
-import { daemonStatus, ensureWorker, stopDaemon } from "./control.ts";
+import { daemonStatus, stopDaemon, workerFingerprint } from "./control.ts";
 import { beginDisconnect, clearDisconnect, endDisconnect, resolveProjectRoot } from "./paths.ts";
+import { ensureClientId, loadRegistry, registerWorkspace, unregisterWorkspace } from "./registry.ts";
+import { inspectSyncService, installSyncService, resolveSyncdScriptPath, uninstallSyncService } from "./service.ts";
+import { ensureSyncd, readSyncdState, stopSyncd, syncdProcessAlive } from "./syncd.ts";
 import { readLastResult, writeLastResult, type SyncSummary } from "./status.ts";
 
 const RESOLUTIONS = ["keep_remote", "keep_local", "merged", "accept_delete", "keep_modified"] as const;
 type Resolution = (typeof RESOLUTIONS)[number];
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+const DEFAULT_CONNECT_BUDGET_MS = 120_000;
+const DEFAULT_SYNC_BUDGET_MS = 120_000;
+const DEFAULT_RESOLVE_BUDGET_MS = 60_000;
+const BUDGET_ENV = {
+  connect: "VIBE_WORKBENCH_CONNECT_BUDGET_MS",
+  sync: "VIBE_WORKBENCH_SYNC_BUDGET_MS",
+  resolve: "VIBE_WORKBENCH_RESOLVE_BUDGET_MS",
+} as const;
+
+function positiveBudget(value: unknown, label: string): number {
+  const parsed = typeof value === "string" && /^[0-9]+$/u.test(value.trim()) ? Number(value) : value;
+  if (typeof parsed !== "number" || !Number.isSafeInteger(parsed) || parsed < 1 || parsed > 3_600_000) {
+    throw new VibeCliError("INVALID_INPUT", `${label} must be an integer from 1 to 3600000`);
+  }
+  return parsed;
+}
+
+function operationBudget(input: Record<string, unknown>, operation: keyof typeof BUDGET_ENV, fallback: number): number {
+  const configured = input.budgetMs ?? process.env[BUDGET_ENV[operation]];
+  return configured === undefined || configured === "" ? fallback : positiveBudget(configured, "budgetMs");
+}
 
 async function canonicalRoot(value: unknown): Promise<string> {
   if (typeof value !== "string" || !value.trim()) throw new VibeCliError("INVALID_INPUT", "workspaceRoot is required");
@@ -33,13 +55,21 @@ async function canonicalRoot(value: unknown): Promise<string> {
 function asSummary(value: Awaited<ReturnType<TeamMirror["sync"]>>): SyncSummary {
   return {
     ok: value.ok,
+    transportOk: value.transportOk,
+    needsAttention: value.needsAttention,
     cursor: value.cursor,
     warnings: value.warnings,
     lastError: value.lastError,
     lastSyncAt: value.lastSyncAt,
     pending: value.pending,
+    pendingTotal: value.pendingTotal,
+    pendingProcessed: value.pendingProcessed,
+    pulled: value.pulled,
+    pushed: value.pushed,
+    skipped: value.skipped,
     conflicts: value.conflicts,
     halted: value.halted,
+    phase: value.phase,
   };
 }
 
@@ -67,12 +97,46 @@ function conflictSummary(value: Awaited<ReturnType<typeof listConflicts>>): Arra
 }
 
 async function statusOperation(workspaceRoot: unknown) {
+  const syncd = await readSyncdState();
+  const syncdRunning = Boolean(syncd && syncdProcessAlive(syncd.pid, syncd.pidStartedAt));
+  const service = await inspectSyncService();
+  const syncdSummary = syncd
+    ? {
+        running: syncdRunning,
+        pid: syncd.pid,
+        uptimeMs: syncdRunning ? Math.max(0, Date.now() - syncd.startedAt) : 0,
+        managedBy: syncd.managedBy,
+        workspaceCount: Object.keys(syncd.workspaces).length,
+        workspaces: syncd.workspaces,
+      }
+    : { running: false, pid: null, uptimeMs: 0, managedBy: null, workspaceCount: 0, workspaces: {} };
+
+  if (workspaceRoot === undefined || workspaceRoot === null || workspaceRoot === "") {
+    const registry = await loadRegistry();
+    return {
+      bound: Object.keys(registry.workspaces).length > 0,
+      registeredWorkspaces: Object.values(registry.workspaces),
+      syncd: syncdSummary,
+      service,
+    };
+  }
+
   const root = await canonicalRoot(workspaceRoot);
   const binding = await loadBinding(root);
-  if (!binding) return { bound: false, root, daemon: await daemonStatus(root) };
-  // A bound project with an enabled plugin self-heals its background worker
-  // whenever Vibe is invoked.
-  try { await ensureWorker(root); } catch { /* status remains readable */ }
+  if (!binding) {
+    return {
+      bound: false,
+      root,
+      daemon: await daemonStatus(root),
+      syncd: syncdSummary,
+      service,
+    };
+  }
+  // Auto-register existing bound projects into the global registry and ensure syncd is alive.
+  try {
+    await registerWorkspace(root, binding);
+    await ensureSyncd();
+  } catch { /* status remains readable */ }
   const mirror = new TeamMirror(root);
   let inspected: Awaited<ReturnType<TeamMirror["inspect"]>> | null = null;
   let busy = false;
@@ -81,17 +145,24 @@ async function statusOperation(workspaceRoot: unknown) {
   const last = await readLastResult(root);
   let conflicts: Array<{ path: string; kind: string; createdAt: string }> = [];
   try { conflicts = conflictSummary(await listConflicts(await boundStateDir(root))); } catch { /* state is best-effort read-only */ }
+  const wsSyncd = syncd?.workspaces[root] ?? null;
+  const daemon = await daemonStatus(root);
   return {
     bound: true,
     root,
     workspaceId: binding.workspaceId,
     workspaceType: binding.workspaceType,
     serverUrl: binding.serverUrl,
+    syncMode: wsSyncd?.syncMode ?? daemon?.syncMode ?? "sse",
+    sseState: wsSyncd?.sseState ?? daemon?.sseState ?? "idle",
+    fallback: wsSyncd?.fallback ?? daemon?.fallback ?? null,
     busy,
     ...(inspected ?? {}),
     lastResult: last,
     conflictList: conflicts,
-    daemon: await daemonStatus(root),
+    daemon,
+    syncd: syncdSummary,
+    service,
   };
 }
 
@@ -119,19 +190,28 @@ async function connectOperation(input: Record<string, unknown>) {
   try { result = await connectWorkspace(root, { serverUrl, key }); }
   catch (error) { throw mapTeamError(error); }
   if (result.status === "bound_to_other") return result;
-  const mirror = new TeamMirror(root, { budgetMs: 10_000 });
-  const sync = await mapResult(root, "connect", await mirror.sync(true, undefined, 10_000));
-  // A stale disconnect marker must not block a new explicit connection.
+  const clientId = await ensureClientId();
+  const budgetMs = operationBudget(input, "connect", DEFAULT_CONNECT_BUDGET_MS);
+  const mirror = new TeamMirror(root, { budgetMs, clientId });
+  const sync = await mapResult(root, "connect", await mirror.sync(true, undefined, budgetMs));
   await clearDisconnect(root);
-  await ensureWorker(root);
+  const binding = await loadBinding(root);
+  if (binding) await registerWorkspace(root, binding);
+  await ensureSyncd();
   return { ...result, sync };
 }
 
 async function syncOperation(input: Record<string, unknown>) {
   const root = await canonicalRoot(input.workspaceRoot);
-  if (!await loadBinding(root)) throw new VibeCliError("NOT_BOUND", "This project is not bound to a Workbench workspace", 3);
-  const result = await new TeamMirror(root, { budgetMs: 10_000 }).sync(true, undefined, 10_000);
-  try { await ensureWorker(root); } catch { /* manual sync result remains authoritative */ }
+  const binding = await loadBinding(root);
+  if (!binding) throw new VibeCliError("NOT_BOUND", "This project is not bound to a Workbench workspace", 3);
+  const clientId = await ensureClientId();
+  const budgetMs = operationBudget(input, "sync", DEFAULT_SYNC_BUDGET_MS);
+  const result = await new TeamMirror(root, { budgetMs, clientId }).sync(true, undefined, budgetMs);
+  try {
+    await registerWorkspace(root, binding);
+    await ensureSyncd();
+  } catch { /* manual sync result remains authoritative */ }
   return { root, sync: await mapResult(root, "manual", result) };
 }
 
@@ -148,23 +228,46 @@ async function resolveOperation(input: Record<string, unknown>) {
   if (typeof input.path !== "string" || !input.path.trim()) throw new VibeCliError("INVALID_INPUT", "path is required");
   if (!RESOLUTIONS.includes(input.resolution as Resolution)) throw new VibeCliError("INVALID_INPUT", `resolution must be one of ${RESOLUTIONS.join(", ")}`);
   if (input.resolution === "merged" && typeof input.content !== "string") throw new VibeCliError("INVALID_INPUT", "merged resolution requires content");
-  const result = await new TeamMirror(root, { budgetMs: 5_000 }).resolveConflict(
+  const clientId = await ensureClientId();
+  const budgetMs = operationBudget(input, "resolve", DEFAULT_RESOLVE_BUDGET_MS);
+  const result = await new TeamMirror(root, { budgetMs, clientId }).resolveConflict(
     input.path,
     input.resolution as Resolution,
     typeof input.content === "string" ? input.content : undefined,
+    undefined,
+    budgetMs,
   );
+  return { root, result };
+}
+
+async function resolveBatchOperation(input: Record<string, unknown>) {
+  const root = await canonicalRoot(input.workspaceRoot);
+  if (!await loadBinding(root)) throw new VibeCliError("NOT_BOUND", "This project is not bound to a Workbench workspace", 3);
+  if (!Array.isArray(input.conflicts) || input.conflicts.length < 1 || input.conflicts.length > 500) {
+    throw new VibeCliError("INVALID_INPUT", "conflicts must contain 1 to 500 items");
+  }
+  const items = input.conflicts.map((item, index) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new VibeCliError("INVALID_INPUT", `conflicts[${index}] must be an object`);
+    const value = item as Record<string, unknown>;
+    if (typeof value.path !== "string" || !value.path.trim()) throw new VibeCliError("INVALID_INPUT", `conflicts[${index}].path is required`);
+    if (!RESOLUTIONS.includes(value.resolution as Resolution)) throw new VibeCliError("INVALID_INPUT", `conflicts[${index}].resolution must be one of ${RESOLUTIONS.join(", ")}`);
+    if (value.resolution === "merged" && typeof value.content !== "string") throw new VibeCliError("INVALID_INPUT", `conflicts[${index}].content is required for merged`);
+    return { path: value.path, resolution: value.resolution as Resolution, ...(typeof value.content === "string" ? { content: value.content } : {}) };
+  });
+  const clientId = await ensureClientId();
+  const budgetMs = operationBudget(input, "resolve", DEFAULT_RESOLVE_BUDGET_MS);
+  const result = await new TeamMirror(root, { budgetMs, clientId }).resolveConflicts(items, undefined, budgetMs);
   return { root, result };
 }
 
 async function disconnectOperation(input: Record<string, unknown>) {
   const root = await canonicalRoot(input.workspaceRoot);
   const dir = stateDir(root);
-  // The marker closes the restart window between stopping the daemon and
-  // clearing credentials: startDaemon and the daemon loop both fail closed.
   const marker = await beginDisconnect(root);
   let stopped = false;
   let revoked = false;
   try {
+    await unregisterWorkspace(root).catch(() => {});
     stopped = await stopDaemon(root, { timeoutMs: 8_000, killTimeoutMs: 2_000, waitForStartMs: 500 });
     await retryStateLock(dir, async () => {
       await migrateLegacyState(dir, await loadDeviceBinding(dir));
@@ -178,6 +281,210 @@ async function disconnectOperation(input: Record<string, unknown>) {
   } finally {
     if (stopped && revoked) await endDisconnect(root, marker);
   }
+}
+
+interface DoctorCheck {
+  name: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+  remediation?: string;
+}
+
+async function probeEndpoint(url: string, headers: Record<string, string>, timeoutMs = 4_000): Promise<{ ok: boolean; status: number; headers: Headers; error?: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { method: "GET", headers, redirect: "error", signal: controller.signal });
+    // Cancel body immediately so SSE streams don't hang doctor.
+    await res.body?.cancel().catch(() => {});
+    return { ok: res.ok, status: res.status, headers: res.headers };
+  } catch (error) {
+    return { ok: false, status: 0, headers: new Headers(), error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function doctorOperation(input: Record<string, unknown>) {
+  const checks: DoctorCheck[] = [];
+  const service = await inspectSyncService();
+  if (!service.supported) {
+    checks.push({ name: "os_service", status: "warn", detail: service.detail });
+  } else if (!service.installed) {
+    checks.push({
+      name: "os_service",
+      status: "warn",
+      detail: `${service.manager} service ${service.label} is not registered`,
+      remediation: "Run `node scripts/vibe.mjs workbench service-install` to register OS auto-start.",
+    });
+  } else if (!service.matchesCurrentBuild) {
+    checks.push({
+      name: "os_service",
+      status: "warn",
+      detail: `${service.label} points to stale entry (${service.configuredScriptPath ?? "unknown"})`,
+      remediation: "Run `node scripts/vibe.mjs workbench service-install` to refresh the OS service entry.",
+    });
+  } else if (!service.loaded) {
+    checks.push({
+      name: "os_service",
+      status: "warn",
+      detail: `${service.label} is registered but not loaded`,
+      remediation: "Run `node scripts/vibe.mjs workbench service-install` to load and start the service.",
+    });
+  } else {
+    checks.push({ name: "os_service", status: "pass", detail: `${service.manager} service ${service.label} registered and loaded` });
+  }
+
+  const syncd = await readSyncdState();
+  const expectedFingerprint = workerFingerprint(resolveSyncdScriptPath());
+  const alive = Boolean(syncd && syncdProcessAlive(syncd.pid, syncd.pidStartedAt));
+  if (!alive) {
+    checks.push({
+      name: "syncd_process",
+      status: "fail",
+      detail: "vibe-syncd is not running",
+      remediation: "Run `node scripts/vibe.mjs workbench service-install` or any `workbench status` command to start vibe-syncd.",
+    });
+  } else if (expectedFingerprint && syncd?.fingerprint && syncd.fingerprint !== expectedFingerprint) {
+    checks.push({
+      name: "syncd_process",
+      status: "warn",
+      detail: `vibe-syncd (pid ${syncd.pid}) is running an outdated build`,
+      remediation: "Run `node scripts/vibe.mjs workbench service-install` to restart vibe-syncd on the current build.",
+    });
+  } else {
+    checks.push({
+      name: "syncd_process",
+      status: "pass",
+      detail: `vibe-syncd running (pid ${syncd!.pid}, managedBy=${syncd!.managedBy ?? "detached"})`,
+    });
+  }
+
+  const registry = await loadRegistry();
+  let targetRoots = Object.values(registry.workspaces).filter(w => w.enabled).map(w => w.root);
+  if (typeof input.workspaceRoot === "string" && input.workspaceRoot.trim()) {
+    const root = await canonicalRoot(input.workspaceRoot);
+    if (!targetRoots.includes(root)) targetRoots = [root, ...targetRoots];
+  }
+  if (targetRoots.length === 0) {
+    checks.push({ name: "registry", status: "warn", detail: "No bound workspaces registered in sync-registry.json" });
+  } else {
+    checks.push({ name: "registry", status: "pass", detail: `${targetRoots.length} registered workspace(s)` });
+  }
+
+  for (const root of targetRoots) {
+    let exists = false;
+    try { exists = (await stat(root)).isDirectory(); } catch { exists = false; }
+    if (!exists) {
+      checks.push({
+        name: `workspace:${root}`,
+        status: "fail",
+        detail: "Workspace directory does not exist on disk",
+        remediation: `Disconnect stale entry or restore directory: ${root}`,
+      });
+      continue;
+    }
+    const binding = await loadBinding(root);
+    if (!binding) {
+      checks.push({ name: `workspace:${root}`, status: "warn", detail: "Directory is not bound to Workbench" });
+      continue;
+    }
+
+    // Check conflicts
+    try {
+      const conflicts = await listConflicts(await boundStateDir(root));
+      if (conflicts.length > 0) {
+        checks.push({
+          name: `conflicts:${root}`,
+          status: "warn",
+          detail: `${conflicts.length} unresolved conflict(s): ${conflicts.map(c => c.path).join(", ")}`,
+          remediation: "Run `workbench conflicts` and `workbench resolve` to settle pending conflicts.",
+        });
+      } else {
+        checks.push({ name: `conflicts:${root}`, status: "pass", detail: "0 unresolved conflicts" });
+      }
+    } catch { /* ignore */ }
+
+    // Check HTTP healthz
+    const health = await probeEndpoint(`${binding.serverUrl}/api/healthz`, {});
+    if (!health.ok) {
+      checks.push({
+        name: `http:${binding.serverUrl}`,
+        status: "fail",
+        detail: `Workbench unreachable (${health.error ?? `http_${health.status}`})`,
+        remediation: `Verify ${binding.serverUrl} is running (or ensure your SSH tunnel is active).`,
+      });
+      continue;
+    }
+    checks.push({ name: `http:${binding.serverUrl}`, status: "pass", detail: `HTTP reachable (status ${health.status})` });
+
+    // Check SSE endpoint & proxy buffering header
+    try {
+      const creds = await loadCredentials(root);
+      const sseProbe = await probeEndpoint(
+        `${creds.serverUrl}/api/workspaces/${encodeURIComponent(creds.workspaceId)}/events?since=0`,
+        { authorization: `Bearer ${creds.key}`, accept: "text/event-stream" },
+      );
+      if (sseProbe.status === 404 || sseProbe.status === 405 || sseProbe.status === 501) {
+        checks.push({
+          name: `sse:${binding.workspaceId}`,
+          status: "warn",
+          detail: `SSE endpoint unavailable (http_${sseProbe.status}); falling back to 10s polling`,
+          remediation: "Upgrade Workbench server to enable real-time SSE push.",
+        });
+      } else if (!sseProbe.ok) {
+        checks.push({
+          name: `sse:${binding.workspaceId}`,
+          status: "fail",
+          detail: `SSE probe failed (${sseProbe.error ?? `http_${sseProbe.status}`})`,
+        });
+      } else {
+        const ct = sseProbe.headers.get("content-type") ?? "";
+        const buffering = sseProbe.headers.get("x-accel-buffering");
+        if (!/text\/event-stream/iu.test(ct)) {
+          checks.push({
+            name: `sse:${binding.workspaceId}`,
+            status: "warn",
+            detail: `Unexpected SSE content-type: ${ct || "none"}`,
+            remediation: "Configure reverse proxy to disable buffering for /api/workspaces/*/events.",
+          });
+        } else {
+          checks.push({
+            name: `sse:${binding.workspaceId}`,
+            status: "pass",
+            detail: `SSE ready (x-accel-buffering=${buffering ?? "unset"})`,
+          });
+        }
+      }
+    } catch (error) {
+      checks.push({
+        name: `sse:${binding.workspaceId}`,
+        status: "fail",
+        detail: `Credentials unreadable: ${errorMessage(error)}`,
+      });
+    }
+  }
+
+  const failCount = checks.filter(c => c.status === "fail").length;
+  const warnCount = checks.filter(c => c.status === "warn").length;
+  const remediation = [...new Set(checks.map(c => c.remediation).filter((v): v is string => Boolean(v)))];
+  return {
+    healthy: failCount === 0,
+    summary: { pass: checks.length - failCount - warnCount, warn: warnCount, fail: failCount },
+    checks,
+    remediation,
+  };
+}
+
+async function serviceInstallOperation() {
+  const result = await installSyncService();
+  return { service: result };
+}
+
+async function serviceUninstallOperation() {
+  await stopSyncd().catch(() => {});
+  const result = await uninstallSyncService();
+  return { service: result };
 }
 
 function mapTeamError(error: unknown): VibeCliError {
@@ -196,7 +503,11 @@ export async function workbenchOperation(action: string, input: Record<string, u
       case "sync": return await syncOperation(input) as Record<string, unknown>;
       case "conflicts": return await conflictsOperation(input) as Record<string, unknown>;
       case "resolve": return await resolveOperation(input) as Record<string, unknown>;
+      case "resolve-batch": return await resolveBatchOperation(input) as Record<string, unknown>;
       case "disconnect": return await disconnectOperation(input) as Record<string, unknown>;
+      case "doctor": return await doctorOperation(input) as Record<string, unknown>;
+      case "service-install": return await serviceInstallOperation() as Record<string, unknown>;
+      case "service-uninstall": return await serviceUninstallOperation() as Record<string, unknown>;
       default: throw new VibeCliError("INVALID_INPUT", `Unsupported Workbench operation: ${action}`);
     }
   } catch (error) {
@@ -206,12 +517,13 @@ export async function workbenchOperation(action: string, input: Record<string, u
 
 export function workbenchHelp(): string {
   return [
-    "Workbench operations: connect, status, sync, conflicts, resolve, disconnect",
-    "Usage: vibe.mjs workbench <operation> --input <json-file>",
+    "Workbench operations: connect, status, sync, conflicts, resolve, resolve-batch, disconnect, doctor, service-install, service-uninstall",
+    "Usage: vibe.mjs workbench <operation> [--input <json-file>]",
     "Environment: WORKBENCH_URL, WORKBENCH_KEY, VIBE_WORKBENCH_SYNC_INTERVAL_MS,",
-    "VIBE_WORKBENCH_DEBOUNCE_MS, VIBE_WORKBENCH_PROMPT_SYNC_BUDGET_MS,",
+    "VIBE_WORKBENCH_RECONCILE_INTERVAL_MS, VIBE_WORKBENCH_DEBOUNCE_MS,",
+    "VIBE_WORKBENCH_DAEMON_BUDGET_MS, VIBE_WORKBENCH_CONNECT_BUDGET_MS,",
+    "VIBE_WORKBENCH_SYNC_BUDGET_MS, VIBE_WORKBENCH_RESOLVE_BUDGET_MS,",
     "VIBE_WORKBENCH_DISABLE_DAEMON=1 (diagnostics), VIBE_WORKBENCH_CODEX_BIN (default codex).",
     "Never place a Key in .vibe/, a Task, source, logs, or terminal output.",
   ].join("\n");
 }
-

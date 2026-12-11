@@ -6,7 +6,7 @@ This branch is a **single-host Codex plugin**. The repository root is the plugin
 
 - A single routing Skill at `skills/vibe-coding/`, with on-demand domain references under `skills/vibe-coding/references/`.
 - A deterministic CLI at `scripts/vibe.mjs` for project initialization, Task lifecycle, evidence, strict-review binding, and Workbench operations.
-- A plugin-owned Workbench worker with a 10-second periodic sync cycle and a 2-second file-change debounce.
+- A machine-wide OS-managed Workbench sync daemon (`vibe-syncd`) with real-time SSE push, 2-second local file-change debounce, low-frequency reconciliation, automatic 10-second polling fallback, and `workbench doctor` / `service-install` / `service-uninstall`.
 - Shared `.vibe/` project memory and the existing Task schema, state machine, and verification contracts.
 - A local Codex marketplace descriptor at `.agents/plugins/marketplace.json`; its plugin source is the repository root (`"."`).
 
@@ -40,7 +40,13 @@ node scripts/vibe.mjs --version
 
 The build compiles the actual runtime import graph into root-level `dist/`, copies the engineering template, and checks that the manifest, Skill, and CLI versions agree. The installed plugin needs only `.codex-plugin/`, `dist/`, `scripts/`, and `skills/`; it has no runtime npm dependency.
 
-The local marketplace descriptor points at this repository root. In a clean Codex profile, install the plugin from that local marketplace and run the CLI smoke test before relying on automatic Workbench sync.
+From the built checkout, use `npm run plugin:install` for both first install and updates. This installs from the local marketplace and registers the system service from the **installed cache**. Use `npm run plugin:uninstall` before removing the checkout: it unregisters the service and removes the marketplace installation without deleting bindings or project logs. A bare marketplace add is not equivalent; it copies files without running the service installer on the tested Mac. macOS uses a per-user login agent (not a pre-login system daemon).
+
+## Workbench sync budgets
+
+Explicit `connect` and `sync` operations default to a 120-second budget; `resolve` defaults to 60 seconds; `vibe-syncd` uses 30 seconds per workspace pass. Override them with `budgetMs` in the operation input or with `VIBE_WORKBENCH_CONNECT_BUDGET_MS`, `VIBE_WORKBENCH_SYNC_BUDGET_MS`, `VIBE_WORKBENCH_RESOLVE_BUDGET_MS`, and `VIBE_WORKBENCH_DAEMON_BUDGET_MS`.
+
+Change-feed pages are bounded to 25 records so each page can return and checkpoint inside the daemon budget; a page that exceeds the response cap is retried at a smaller size. A budget boundary is a checkpoint, not a failed transfer: the manifest cursor and every completed document write are durable, and the worker immediately schedules the next pass. Results expose `phase`, `pendingTotal`, `pendingProcessed`, `pending`, `pulled`, and `pushed`. `ok` requires both successful transport and zero unresolved conflicts; `transportOk` and `needsAttention` distinguish a completed transfer that still needs a conflict decision. A preexisting conflict closes automatically after a successful pass only when the current local and remote contents are byte-identical; any older local snapshot is retained in device-private recovery. `workbench resolve-batch` applies several remaining conflict decisions under one operation lock.
 
 ## Workbench state
 

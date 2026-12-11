@@ -1,7 +1,7 @@
 {
   "name": "vibe-coding-codex",
   "private": true,
-  "version": "0.2.6",
+  "version": "0.3.0",
   "type": "module",
   "description": "Vibe Coding plugin for Codex.",
   "engines": {
@@ -14,7 +14,11 @@
     "test:codex": "node --experimental-strip-types --import ./tests/canonical-tmp.mjs --test tests/codex-*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.codex.json",
     "typecheck:core": "tsc --noEmit -p tsconfig.core.json",
-    "verify": "npm run build && npm run typecheck && npm run test"
+    "verify": "npm run build && npm run typecheck && npm run test",
+    "plugin:install": "node scripts/manage-plugin.mjs install",
+    "plugin:uninstall": "node scripts/manage-plugin.mjs uninstall",
+    "service:install": "node scripts/install-plugin.mjs",
+    "service:uninstall": "node scripts/uninstall-plugin.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

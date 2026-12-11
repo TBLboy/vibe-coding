@@ -9,6 +9,7 @@
   },
   "include": [
     "runtime/cli.ts",
-    "runtime/workbench/daemon.ts"
+    "runtime/workbench/daemon.ts",
+    "runtime/workbench/syncd.ts"
   ]
 }

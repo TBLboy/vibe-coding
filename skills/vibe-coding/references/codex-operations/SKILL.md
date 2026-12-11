@@ -13,7 +13,7 @@ Own deterministic CLI invocation and interpretation. Do not treat the CLI as a p
 
 Use `node <plugin-root>/scripts/vibe.mjs <group> <action> --input <json-file>`. Keep input JSON outside the shared `.vibe/` tree. For Task mutation, call `task get` immediately before the write and pass its `taskDigest` as `expectedTaskDigest`. Follow the existing state machine; use only supported events. The CLI controls only Tasks with a matching device-private receipt under `$CODEX_HOME/vibe-coding/task-receipts/`.
 
-For initialization, inspect first and use the root-bound preview token plus explicit approval. Never overwrite an existing `.vibe/` or `AGENTS.md` silently. For Workbench, use the six operations; automatic sync is the normal path, not repeated manual `sync`.
+For initialization, inspect first and use the root-bound preview token plus explicit approval. Never overwrite an existing `.vibe/` or `AGENTS.md` silently. For Workbench, use the documented Workbench operations; automatic sync is the normal path, not repeated manual `sync`.
 
 ## Secondary routing
 

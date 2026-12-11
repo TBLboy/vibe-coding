@@ -12,13 +12,21 @@ export async function writeLastResult(root, trigger, result, env = process.env) 
         trigger,
         recordedAt: Date.now(),
         ok: result.ok,
+        transportOk: result.transportOk,
+        needsAttention: result.needsAttention,
         cursor: result.cursor,
         warnings: result.warnings.slice(-50),
         lastError: result.lastError,
         lastSyncAt: result.lastSyncAt,
         pending: result.pending,
+        pendingTotal: result.pendingTotal,
+        pendingProcessed: result.pendingProcessed,
+        pulled: result.pulled,
+        pushed: result.pushed,
+        skipped: result.skipped,
         conflicts: result.conflicts,
         halted: result.halted,
+        phase: result.phase,
     };
     await writeJsonFile(codexSyncPaths(root, env).result, value);
     return value;

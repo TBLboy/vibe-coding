@@ -1,6 +1,6 @@
 {
   "name": "vibe-coding",
-  "version": "0.2.6",
+  "version": "0.3.0",
   "description": "Vibe Coding engineering workflow for Codex with shared .vibe memory and Workbench automatic sync.",
   "author": {
     "name": "Vibe Coding"
@@ -10,7 +10,7 @@
   "interface": {
     "displayName": "Vibe Coding",
     "shortDescription": "Business-first engineering workflow for Codex",
-    "longDescription": "A single routing Skill with on-demand domain Skills and a deterministic CLI. A plugin-owned Workbench worker provides a 10-second periodic sync and a 2-second file-change debounce. Reuses the existing .vibe memory, Task state machine, evidence, and strict native Codex reviewer flow.",
+    "longDescription": "A single routing Skill with on-demand domain Skills and a deterministic CLI. A machine-wide OS-managed sync daemon (vibe-syncd) provides real-time Workbench SSE push sync, 2-second local file debounce, low-frequency reconciliation, and polling fallback. Reuses the existing .vibe memory, Task state machine, evidence, and strict native Codex reviewer flow.",
     "developerName": "Vibe Coding",
     "category": "Developer Tools",
     "capabilities": [
@@ -24,4 +24,3 @@
     ]
   }
 }
-
