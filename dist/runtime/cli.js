@@ -6,7 +6,7 @@ import { asciiJson, readHookPayload, sessionStart } from "./session-start.js";
 import { applyReview, getTask, startTask, transitionTaskCli } from "./task.js";
 import { workbenchOperation } from "./workbench/api.js";
 /** Must equal the version in .claude-plugin/plugin.json and package.json; the build checks it. */
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 const OPTIONAL_INPUT_COMMANDS = new Set([
     "workbench.status",
     "workbench.doctor",

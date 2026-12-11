@@ -1,7 +1,7 @@
 {
   "name": "vibe-coding-claude",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Vibe Coding plugin for Claude Code.",
   "engines": {

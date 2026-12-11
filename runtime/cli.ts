@@ -7,7 +7,7 @@ import { applyReview, getTask, startTask, transitionTaskCli } from "./task.ts";
 import { workbenchOperation } from "./workbench/api.ts";
 
 /** Must equal the version in .claude-plugin/plugin.json and package.json; the build checks it. */
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 
 const OPTIONAL_INPUT_COMMANDS = new Set([
   "workbench.status",

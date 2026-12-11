@@ -65,6 +65,8 @@ JSON
 
 ## 6 同步结果
 
+Workbench 是工程的权威共享日志，不是独立的历史备份；它只同步 `AGENTS.md` 与符合条件的 `.vibe/` 文件，Git 同步仍是用户自己的责任。
+
 1. 状态用带 `workspaceRoot` 的 `workbench status` 查看。`workbench sync`（输入 `workspaceRoot`）只用于用户明确要求，或作为必要的即时补救。
 2. 读 `phase`、`pendingTotal`、`pendingProcessed`、`pending`、`pulled`、`pushed`、`lastError`、`halted`、`warnings`，区分进行中和失败。还有未解决的冲突时 `ok` 为 false，即使 `transportOk` 为 true。
 3. 首次同步：内容相同的文件已经同步；只在本地有的上传；只在远端有的下载；同一路径内容不同时，本地的版本被私下保留，远端的版本被应用。被跳过的文件是警告，不是删除，也不是冲突。

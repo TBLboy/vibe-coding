@@ -57,7 +57,7 @@ test("plugin manifest, package and CLI agree on the plugin name and version", as
   assert.ok(cli.includes(`const VERSION = "${manifest.version}"`), "runtime/cli.ts carries the same version");
   assert.equal(manifest.hooks, "./hooks/hooks.json", "the manifest points at the hooks file");
   assert.equal(Object.keys(manifest).some(key => /mcp/iu.test(key)), false, "the plugin declares no MCP server");
-  assert.equal(manifest.version, "0.1.0", "the first Claude Code release of the plugin");
+  assert.equal(manifest.version, "0.1.1", "the current Claude Code release of the plugin");
 });
 
 test("the plugin ships exactly one hook: SessionStart runs the session-start command", async () => {
