@@ -8,6 +8,10 @@ Deliver an approved increment through the actual execution path, with the smalle
 - Map affected contracts/capabilities as add, modify, preserve, replace, remove or unknown, with real consumers, defaults, errors, persistence, permissions, cleanup and operational assumptions. Every removed responsibility needs an authorized retirement or replacement. Unknown consumers remain unknown; a reference search alone does not prove absence of a contract.
 - For consequential work choose complete slices: rule → behavior → entrypoint/wiring → implementation → test. Prefer existing extension points, characterization checks for fragile behavior and direct changes over wrappers/parallel implementations. Establish compatibility and rollback when necessary; do not preserve known defects as approved rules. A small edit needs only proportionate inline reasoning.
 
+### Worked example: a saved change disappears on refresh
+
+The edit form shows the new value, but the detail view shows the old one. A failed write predicts an old value at the authoritative store. A stale read predicts the new value there. Check the saved revision for the same object and tenant through an authorized read before replaying the write or clearing a cache. If the old value is present, trace validation and commit. If the new value is present, trace the read path and revision served. If the observation comes from a replica, establish its freshness before drawing either conclusion. Verify the eventual fix by saving and reopening through the affected public entry.
+
 ## Implement and reconcile
 
 Use native tools and preserve local ownership, dependency direction, input/error contracts and user changes. Verify real registration/configuration/entrypoints, not only a helper or file existence. Implement positive and negative behavior, failure, retries, cancellation and cleanup where relevant. No placeholders posing as success, swallowed failures, fake evidence, hardcoded environment assumptions or secrets in logs. Do not deploy, push, migrate real data or use destructive Git operations without authority.

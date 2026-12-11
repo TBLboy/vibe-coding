@@ -12,9 +12,9 @@ This is a routing Skill, not a mandatory lifecycle. Treat the user's request and
 1. Decide whether the work is ordinary Codex work, a Vibe Coding consultation, or a durable engineering task.
 2. Use the existing project `AGENTS.md`, code, tests, and relevant `.vibe/` records before changing behavior. Apply only rules for tools that this Codex host actually provides; never emulate missing tools, create Session files, or modify stable project rules without approval.
 3. Read only one primary domain entry for the request, then only the secondary detail it names:
-   - [business design](references/business-design/SKILL.md) for ambiguous business intent, business models, or frozen requirements;
+   - [business design](references/business-design/SKILL.md) to clarify intent, derive business rules, assess a feature's value, or establish a requirement baseline;
    - [engineering design](references/engineering-design/SKILL.md) for material technical design, architecture decisions, executable specifications or task decomposition;
-   - [engineering delivery](references/engineering-delivery/SKILL.md) for approved implementation, change boundaries, or verification handoff;
+   - [engineering delivery](references/engineering-delivery/SKILL.md) for approved implementation, change impact, fault diagnosis, or verification handoff;
    - [engineering quality](references/engineering-quality/SKILL.md) for business/code/test alignment, evidence design, explicit change-preservation review, or strict-review preparation;
    - [project knowledge](references/project-knowledge/SKILL.md) for evidence-grounded repository understanding, durable progress, lessons, requirements, or defects;
    - [Codex operations](references/codex-operations/SKILL.md) for project inspection/initialization, Task CLI operations, or exact command inputs;

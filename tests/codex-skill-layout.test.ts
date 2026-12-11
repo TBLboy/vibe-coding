@@ -103,6 +103,10 @@ test("installed router is closed over core methods and excludes unrelated specia
   };
   await walk(join(skillRoot, "SKILL.md"));
   const preserved = {
+    "business-design/SKILL.md": [/premise consistency/i, /countermodel/i, /mechanism leakage/i, /semantic increment/i, /scope relevance/i, /direct implications/i, /proposed completions/i, /open choices/i, /including zero/i, /different workflow, interface or data model/i, /handoff to observable behavior/i, /errors discoverable/i],
+    "business-design/references/method.md": [/business domain entry/i, /when freezing a baseline/i],
+    "engineering-delivery/SKILL.md": [/necessary implementation/i, /necessary preservation/i, /optional improvements/i, /user decisions/i, /prediction/i, /discriminating check/i],
+    "reviewer/SKILL.md": [/obtainable evidence gap/i, /material requirement is demonstrably unmet/i, /essential evidence is unavailable/i, /requiresUserDecision: false/],
     "engineering-design/references/task-decomposition.md": [/vertical slices/i, /dependencies/i, /cycles/i, /doneWhen/, /not Runtime state/],
     "engineering-design/references/architecture-decisions.md": [/state owners/i, /failure paths/i, /no-change|doing nothing|retaining the current design/i, /counterexamples/i, /stop condition/i],
     "engineering-quality/references/change-preservation.md": [/merge base/i, /merge_result_tree/, /Forward \(Addition\)/, /Backward \(Preservation\)/, /Capability and contract ledger/, /Engineering decision inventory/],

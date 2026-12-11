@@ -20,6 +20,7 @@ The build test uses an isolated temporary plugin copy containing only `.codex-pl
 | Task records and evidence | `tests/task-record.test.ts`, `tests/artifact-evidence.test.ts` |
 | Project memory | `tests/memory-root.test.ts`, `tests/memory-policy.test.ts`, `tests/codex-project.test.ts` |
 | Package and Skill layout | `tests/codex-package.test.ts`, `tests/codex-skill-layout.test.ts`, `tests/codex-boundaries.test.ts` |
+| Engineering judgment in routed domain entries | `tests/codex-skill-layout.test.ts` checks that the business inference tests, counted conclusions, behavior-only acceptance, value criteria, change impact, fault diagnosis and reviewer verdict criteria are reachable in the packaged entry text. Assess application separately with matched before/after user scenarios and a held-out case. |
 | Strict reviewer binding | `tests/codex-review-binding.test.ts` |
 | Workbench state and sync | `tests/team-device-state.test.ts`, `tests/team-sync-plan.test.ts`, `tests/team-mirror.test.ts`, `tests/team-scan.test.ts`, `tests/team-conflicts.test.ts` |
 | Worker lifecycle and resilience | `tests/codex-workbench.test.ts`, `tests/codex-worker-resilience.test.ts` |

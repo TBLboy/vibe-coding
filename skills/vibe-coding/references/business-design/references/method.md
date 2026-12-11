@@ -13,6 +13,10 @@ Split rules into independently implementable, failing, changeable or acceptable 
 
 Resolve A (local reversible) decisions directly; record B (material recoverable) decisions with rationale in existing durable knowledge; C (product semantics, public interface, safety, data, cost or irreversible choice) requires user authority. When clarification blocks work, prioritize business impact × uncertainty × rework cost; ask the highest-value question with recommendation and consequences, not a mandatory interview. For holistic review, consolidate questions. If feedback changes the model, retain confirmed rules, replace corrected ones, discard rejected ones and trace affected assumptions/decisions/acceptance. Do not reopen settled decisions without new evidence. Research only material feasibility constraints using native tools; distinguish verified facts from assumptions. If technical uncertainty can change business meaning, use the decision-critical research section of [architecture decisions](../../engineering-design/references/architecture-decisions.md) without granting technical implementation authority.
 
+### Worked example: editing a published document
+
+Assume the owner may edit a draft, and readers keep seeing the last published text until the owner publishes again. A direct implication is that correcting a typo in the draft cannot immediately change what readers see. To test the suggestion “every edit must create a numbered version”, consider a product that holds one mutable draft alongside one published copy. It satisfies both premises without exposing numbered versions. If abandoned corrections matter, propose deciding what happens to the draft when the owner leaves. Auto-save and explicit discard are possible product choices. An acceptance check can compare the reader's text before and after publication while leaving persistence to engineering.
+
 ## Freeze a durable requirement baseline only when warranted
 
 One file per work item: `.vibe/requirements/<work>.md` (work slug, normally Task ID). Maintain `.vibe/requirements/README.md` with id, title, status, current version and related Task IDs on create/activate/supersede. Use existing `draft`, `active`, `superseded` states, version, change log and supersession metadata. No alternate index, schema or fixed template for small tasks.
@@ -25,4 +29,4 @@ Before registering implementation, reference the baseline path in `goal` and its
 
 ## Completion
 
-Return the consolidated goal, confirmed/changed/rejected rules, necessary implications, scope, observable acceptance, open questions and relevant paths. Verify unique IDs, source, retained rules, exception coverage, version/index consistency and accepted change history. Stop the affected scope for unresolved C decisions rather than inventing a rule. Persist only when durable value exists.
+Use the [business domain entry](../SKILL.md) for the final rule groups and acceptance scope. When freezing a baseline, verify unique IDs, sources, retained rules, relevant exceptions, versions and accepted changes against the index. Record the owner of each unresolved material decision and which part of the design depends on it. Persist only when durable value exists.
