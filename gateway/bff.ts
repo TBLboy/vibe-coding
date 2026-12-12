@@ -34,7 +34,7 @@ export function readGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
   const adminToken = env.WORKBENCH_ADMIN_TOKEN;
   const password = env.WORKBENCH_WEB_PASSWORD;
   if (!adminToken || adminToken.length < 32) throw new Error('WORKBENCH_ADMIN_TOKEN is required');
-  if (!password || password.length < 16) throw new Error('WORKBENCH_WEB_PASSWORD must be at least 16 characters');
+  if (!password || password.length < 6) throw new Error('WORKBENCH_WEB_PASSWORD must be at least 6 characters');
   const portText = env.GATEWAY_PORT ?? '8787';
   if (!/^(0|[1-9][0-9]*)$/u.test(portText) || Number(portText) > 65535) throw new Error('Invalid GATEWAY_PORT');
   const host = env.GATEWAY_HOST ?? '127.0.0.1';
