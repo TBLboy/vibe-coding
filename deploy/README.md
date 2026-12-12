@@ -4,6 +4,7 @@ The browser-facing service is a same-origin React frontend plus BFF:
 
 ```text
 Internet -> Caddy :443 (TLS) -> 127.0.0.1:8787 (gateway) -> 127.0.0.1:7410 (Workbench API)
+Legacy machine clients -> Caddy :8443 (plain HTTP) -> 127.0.0.1:7410
 ```
 
 The Workbench API and gateway must stay on loopback. Caddy is the only public listener.
@@ -31,7 +32,7 @@ npm run verify:web
 
 ```dotenv
 WORKBENCH_WEB_USER=workbench
-WORKBENCH_WEB_PASSWORD=<at least 16 characters>
+WORKBENCH_WEB_PASSWORD=<at least 6 characters; use a strong value>
 ```
 
 The gateway reads `WORKBENCH_ADMIN_TOKEN` from the API environment file. Neither
@@ -41,17 +42,20 @@ store it.
 
 ## TLS
 
-Caddy obtains a certificate for `49.233.90.195.sslip.io`. Port 80 is not required
-because the Caddyfile disables the ACME HTTP challenge and uses TLS-ALPN-01 on
-port 443. Keep port 443 open in the cloud security group.
+Caddy obtains a short-lived (6-day) Let's Encrypt certificate for the IP literal
+`49.233.90.195`, renewed automatically via ARI. Because browsers omit SNI for IP
+hosts, the Caddyfile sets `default_sni 49.233.90.195`. Port 80 redirects to
+HTTPS and answers the ACME HTTP-01 challenge; keep ports 80 and 443 open in the
+cloud security group. A TLS-ALPN challenge is disabled for the short-lived
+profile.
 
 ## Verify
 
 ```sh
 curl -i http://127.0.0.1:7410/api/healthz
 curl -i http://127.0.0.1:8787/bff/healthz
-curl -I https://49.233.90.195.sslip.io/              # 401
-curl -u workbench:<password> -I https://49.233.90.195.sslip.io/
+curl -I https://49.233.90.195/              # 401
+curl -u workbench:<password> -I https://49.233.90.195/
 ```
 
 Also verify one authenticated workspace read and one document write/delete
