@@ -79,6 +79,8 @@ SessionStart 注入全文，`{ROOT}` 替换为记忆根的绝对路径：
 | 任务拆解 | 任务拆解、拆分任务、实施计划 | vibe:decompose | .vibe/docs/plans/<work>.md |
 | 工程实施 | 实现、落地、开始改代码、按规格或计划做 | vibe:implement（非 strict 的明确小改动可不调用） | 代码、测试、配置 |
 
+`.vibe/docs/` 是通用文档容器：调研、验证记录、参考资料、输入素材等非阶段产物默认落在这里，不要为无归属产物在 `.vibe/` 之外另建目录；只有 `docs/specs/`、`docs/plans/` 分别专属工程规格与任务拆解。
+
 其他：进度 .vibe/progress.md（持久事实变化时）；经验 .vibe/lessons/；框架缺陷 .vibe/framework/defects.md。工程事实只记在 .vibe，不另存 Claude Code 自动记忆；.vibe/docs/ 不替代需求基线、progress 或 Task。正式资产（需求基线、规格、计划、AGENTS.md）在用户要求或同意后才写。
 
 ## 2 阶段
@@ -150,7 +152,7 @@ SessionStart 注入全文，`{ROOT}` 替换为记忆根的绝对路径：
   - 反馈是对整个模型的修订：保留已接受的，替换被纠正的，丢弃被否决的，延后项单列。
   - 输出分“直接推论 / 建议补齐 / 开放选择”三组，各给计数。
   - 基线是版本化契约，不是永久冻结、技术设计或实现声明；冻结前按原子性、完整性、准确性、推导、可追溯、相称六维检查；代码与规则不一致是发现，不是改规则的授权。
-  - 落盘：status（draft/active/superseded）、version、变更记录、规则 ID、可观察验收；索引表追加一行并保持连续。“冻结”即置为 active，变更走 supersede，绝不写到 `.vibe/docs/`。写入前先按约定的同意规则确认；模拟中出现过一次用户同意前就写入（§11.2）。
+  - 落盘：status（draft/active/superseded）、version、变更记录、规则 ID、可观察验收；索引表追加一行并保持连续。“冻结”即置为 active，变更走 supersede；需求基线只落 `.vibe/requirements/`，不以副本形式写到 specs、plans 或其他目录替代。写入前先按约定的同意规则确认；模拟中出现过一次用户同意前就写入（§11.2）。
   - 完成检查：调用 CLI 的索引检查（新增能力，见 §8）；澄清消除昂贵的隐藏假设，不追求消除所有未知，低影响未知延后或指派调研。
   - 用户只要求记录、冻结或 supersede 时，直接落盘，不走完整的澄清方法（待确认，见 §13）。
 - **spec**

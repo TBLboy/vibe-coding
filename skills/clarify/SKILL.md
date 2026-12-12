@@ -80,7 +80,7 @@ description: 业务逻辑澄清：把模糊意图澄清为可验收的业务规�
 
 ## 10 落盘
 
-工程有 `.vibe/` 时，本 Skill 是 `.vibe/requirements/<work>.md` 和 `.vibe/requirements/README.md` 的唯一写入者，不写 `.vibe/docs/`。
+工程有 `.vibe/` 时，本 Skill 是 `.vibe/requirements/<work>.md` 和 `.vibe/requirements/README.md` 的唯一写入者，不写 `.vibe/docs/specs/` 与 `.vibe/docs/plans/`。
 
 1. **先有同意**。用户要求或同意后才写；明说“记下来”“冻结”即算同意，不再多问。
 2. **值得时才冻结基线**。每项工作一个文件，`<work>` 通常是 Vibe Task 的 ID。不另建索引、格式或小任务模板。

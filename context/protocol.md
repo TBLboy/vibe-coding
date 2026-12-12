@@ -9,6 +9,8 @@
 | 任务拆解 | 任务拆解、拆分任务、实施计划 | vibe:decompose | .vibe/docs/plans/<work>.md |
 | 工程实施 | 实现、落地、开始改代码、按规格或计划做 | vibe:implement（非 strict 的明确小改动可不调用） | 代码、测试、配置 |
 
+`.vibe/docs/` 是通用文档容器：调研、验证记录、参考资料、输入素材等非阶段产物默认落在这里，不要为无归属产物在 `.vibe/` 之外另建目录；只有 `docs/specs/`、`docs/plans/` 分别专属工程规格与任务拆解。
+
 其他：进度 .vibe/progress.md（持久事实变化时）；经验 .vibe/lessons/；框架缺陷 .vibe/framework/defects.md。工程事实只记在 .vibe，不另存 Claude Code 自动记忆；.vibe/docs/ 不替代需求基线、progress 或 Task。正式资产（需求基线、规格、计划、AGENTS.md）在用户要求或同意后才写。
 
 ## 2 阶段
