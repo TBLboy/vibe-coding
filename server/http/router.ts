@@ -10,6 +10,7 @@ import { findWorkspaceByKey, getWorkspaceKey } from "../domain/key.ts";
 import { archiveWorkspace, createWorkspace, getWorkspace, listWorkspaces, renameWorkspace, updateWorkspace } from "../domain/workspace.ts";
 import { DocumentConflictError, writeDocument, deleteDocument, getDocument, listDocumentVersions } from "../domain/documents.ts";
 import { getChanges } from "../domain/changes.ts";
+import { WorkspaceEventBus } from "../domain/events.ts";
 import { getOverview } from "../domain/overview.ts";
 import { createKnowledge, createOrgNode, deleteKnowledge, getKnowledge, getOrgNode, getOrgScope, listOrgNodes, renameOrgNode, updateKnowledge } from "../domain/org.ts";
 import { previewWorkspaceCreation } from "../domain/inherit.ts";
@@ -18,7 +19,7 @@ import { ApiError, bodyObject, forbidden, invalid, notFound, unauthenticated } f
 import { adminIdempotentMutation, idempotentMutation, type Reply } from "./idempotency.ts";
 
 export interface RequestLog { event: "api_request"; method: string; route: string; status: number; durationMs: number }
-export interface ServerOptions { adminToken: string; now?: () => number; logger?: (entry: RequestLog) => void; tls?: { cert: string; key: string } }
+export interface ServerOptions { adminToken: string; now?: () => number; logger?: (entry: RequestLog) => void; tls?: { cert: string; key: string }; sseHeartbeatMs?: number }
 import { MAX_BODY, MAX_DOCUMENT_BODY, MAX_IMPORT_BODY } from "../../shared/team-contracts/limits.ts";
 
 function readBody(req: IncomingMessage, maxBytes = MAX_BODY): Promise<Record<string, unknown>> {
@@ -78,7 +79,27 @@ function documentPath(value: string): string {
   return path;
 }
 
+function clientIdHeader(req: IncomingMessage): string | null {
+  const raw = req.headers["x-vibe-client-id"];
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return /^[A-Za-z0-9_-]{1,128}$/u.test(trimmed) ? trimmed : null;
+}
+function workspaceHeadSeq(store: TeamDatabase, workspaceId: string): number {
+  return (store.db.prepare("SELECT seq FROM workspace_seq WHERE workspace_id = ?").get(workspaceId) as { seq: number } | undefined)?.seq ?? 0;
+}
+function emitChangesSince(bus: WorkspaceEventBus, store: TeamDatabase, workspaceId: string, beforeSeq: number, originClientId: string | null): void {
+  if (bus.subscriberCount(workspaceId) === 0) return;
+  const rows = store.db.prepare(
+    "SELECT seq, path, op, version FROM change WHERE workspace_id = ? AND seq > ? ORDER BY seq ASC"
+  ).all(workspaceId, beforeSeq) as Array<{ seq: number; path: string; op: "upsert" | "delete"; version: number }>;
+  for (const row of rows) {
+    bus.publishChange(workspaceId, { seq: row.seq, path: row.path, op: row.op, version: row.version, originClientId });
+  }
+}
+
 export function createTeamServer(store: TeamDatabase, options: ServerOptions): Server | SecureServer {
+  const bus = new WorkspaceEventBus();
   const clock = options.now ?? Date.now;
   store.db.prepare("DELETE FROM idempotency WHERE created_at<=?").run(clock() - 24 * 60 * 60 * 1000);
   store.db.prepare("DELETE FROM admin_request WHERE created_at<=?").run(clock() - 24 * 60 * 60 * 1000);
@@ -194,32 +215,48 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
            else if (suffix.match(/^\/sources\/[^/]+\/update$/u) && method === "POST") {
              route = "sources.update"; keyed(workspaceId); const sourceId = orgIdentifier(suffix.split("/")[2]), confirm = parameter(url, "confirm");
              const body = await readBody(req, MAX_IMPORT_BODY); body.confirm = confirm;
+             const beforeSeq = workspaceHeadSeq(store, workspaceId);
              reply = store.transaction(() => {
                keyed(workspaceId);
                return idempotentMutation(store, workspaceId, req.headers["idempotency-key"], { method, path: rawPath, confirm, body }, now, () => ({ status: 200, body: { source: updateSource(store, workspaceId, sourceId, body, now) } }));
              });
+             emitChangesSince(bus, store, workspaceId, beforeSeq, clientIdHeader(req));
            }
            else if (suffix.match(/^\/sources\/[^/]+\/detach$/u) && method === "POST") {
              route = "sources.detach"; admin(); getWorkspace(store, workspaceId); const sourceId = orgIdentifier(suffix.split("/")[2]), confirm = parameter(url, "confirm");
              if (confirm !== "detach_source") throw new ApiError(400, "confirmation_required", "Confirmation required");
+             const beforeSeq = workspaceHeadSeq(store, workspaceId);
              reply = adminIdempotentMutation(store, req.headers["idempotency-key"], { method, path: rawPath, confirm }, now,
                () => ({ status: 200, body: { source: detachSource(store, workspaceId, sourceId, now) } }));
+             emitChangesSince(bus, store, workspaceId, beforeSeq, clientIdHeader(req));
             }
           else if (suffix === "/organization" && method === "GET") { route = "workspaces.organization"; admin(); getWorkspace(store, workspaceId); reply = { status: 200, body: listWorkspaceSources(store, workspaceId) }; }
           else if (suffix === "/knowledge/check" && method === "POST") { route = "knowledge.check"; keyed(workspaceId); const body = await readBody(req); keyed(workspaceId); reply = { status: 200, body: checkKnowledgeImport(store, workspaceId, body) }; }
           else if (suffix === "/knowledge/import" && method === "POST") {
             route = "knowledge.import"; keyed(workspaceId);
             const body = await readBody(req, MAX_IMPORT_BODY);
+            const beforeSeq = workspaceHeadSeq(store, workspaceId);
             reply = store.transaction(() => {
               keyed(workspaceId);
               return idempotentMutation(store, workspaceId, req.headers["idempotency-key"],
                 { method, path: rawPath, body }, now,
                 () => ({ status: 200, body: importKnowledge(store, workspaceId, body, now) }));
             });
+            emitChangesSince(bus, store, workspaceId, beforeSeq, clientIdHeader(req));
           }
           else if (suffix === "/key" && method === "GET") { route = "workspaces.key"; admin(); getWorkspace(store, workspaceId); reply = { status: 200, body: { key: getWorkspaceKey(store, workspaceId) } }; }
            else if (suffix === "" && method === "PATCH") { route = "workspaces.update"; admin(); reply = { status: 200, body: { workspace: updateWorkspace(store, workspaceId, await readBody(req)) } }; }
-           else if (suffix === "" && method === "DELETE") { route = "workspaces.archive"; admin(); if (parameter(url, "confirm") !== "archive_workspace") throw new ApiError(400, "confirmation_required", "Confirmation required"); await readBody(req); archiveWorkspace(store, workspaceId, now); reply = { status: 200, body: { archived: true } }; }
+           else if (suffix === "" && method === "DELETE") { route = "workspaces.archive"; admin(); if (parameter(url, "confirm") !== "archive_workspace") throw new ApiError(400, "confirmation_required", "Confirmation required"); await readBody(req); archiveWorkspace(store, workspaceId, now); bus.publishArchived(workspaceId); reply = { status: 200, body: { archived: true } }; }
+          else if (suffix === "/events" && method === "GET") {
+            route = "events.stream"; keyed(workspaceId);
+            const since = integer(parameter(url, "since"), "since", 0);
+            const headSeq = workspaceHeadSeq(store, workspaceId);
+            const subscribed = bus.subscribe(workspaceId, res, { headSeq, since, heartbeatMs: options.sseHeartbeatMs });
+            if (!subscribed) throw new ApiError(503, "too_many_subscribers", "Too many active event subscribers");
+            try { options.logger?.({ event: "api_request", method, route, status: 200, durationMs: Date.now() - started }); }
+            catch { process.stderr.write("Workbench request logger failed\n"); }
+            return;
+          }
           else if (suffix === "/changes" && method === "GET") {
             route = "changes.list"; keyed(workspaceId);
             const since = integer(parameter(url, "since"), "since", 0), limit = integer(parameter(url, "limit"), "limit", 200);
@@ -247,6 +284,7 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
               const body = await readBody(req, method === "PUT" ? MAX_DOCUMENT_BODY : MAX_BODY);
               if (method === "PUT" && typeof body.content !== "string") invalid("content must be a string");
               if (method === "PUT" && Buffer.byteLength(body.content as string) > 1024 * 1024) throw new ApiError(413, "too_large", "Document is too large");
+              const beforeSeq = workspaceHeadSeq(store, workspaceId);
               reply = store.transaction(() => {
                 // The body read yields to other requests. Recheck authorization inside
                 // the write transaction, before replaying or creating an idempotent result.
@@ -255,6 +293,7 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
                   { method, path: rawPath, ifMatch: req.headers["if-match"], body }, now,
                   () => ({ status: 200, body: method === "DELETE" ? deleteDocument(store, { workspaceId, path, expectedVersion }) : writeDocument(store, { workspaceId, path, content: body.content as string, expectedVersion }) }));
               });
+              emitChangesSince(bus, store, workspaceId, beforeSeq, clientIdHeader(req));
             }
           } else notFound();
           }
@@ -278,7 +317,13 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
   };
   const tuning = { requestTimeout: 65000, headersTimeout: 5000, keepAliveTimeout: 5000, maxHeaderSize: 16384 };
   // TLS is opt-in; without it the server stays plain HTTP and must not be exposed publicly.
-  return options.tls
+  const server = options.tls
     ? createSecureServer({ ...tuning, cert: readFileSync(options.tls.cert), key: readFileSync(options.tls.key) }, handler)
     : createServer(tuning, handler);
+  const originalClose = server.close.bind(server);
+  server.close = ((callback?: (err?: Error) => void) => {
+    bus.closeAll();
+    return originalClose(callback);
+  }) as typeof server.close;
+  return server;
 }
