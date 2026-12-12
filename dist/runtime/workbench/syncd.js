@@ -12,6 +12,7 @@ import { syncPaths, disconnectRequested, ensurePrivateDir, envInt, readJsonFile,
 import { processStartIdentity } from "./process-identity.js";
 import { ensureClientId, loadRegistry, registryPath } from "./registry.js";
 import { WorkspaceSseClient } from "./sse.js";
+import { EMPTY_ASSET_SUMMARY } from "./status.js";
 const defaultSleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 const REGISTRY_RECHECK_INTERVAL_MS = 5_000;
 const WATCHER_RECHECK_INTERVAL_MS = 5_000;
@@ -72,9 +73,11 @@ class WorkspaceChannel {
     reconcileIntervalMs;
     debounceMs;
     syncBudgetMs;
+    assetBudgetMs;
     enableSse;
     fetchImpl;
-    mirror;
+    docMirror;
+    assetMirror;
     daemonMeta;
     watcher = null;
     sse = null;
@@ -92,6 +95,15 @@ class WorkspaceChannel {
     lastStatePublishedAt = 0;
     syncing = false;
     currentAbort = null;
+    assetRunning = false;
+    assetAbort = null;
+    assetTask = null;
+    assetStartupPending = true;
+    assetRetryPending = false;
+    assetDirtyAt = null;
+    assetNextAttemptAt = 0;
+    assetLastReconcileAt;
+    assetFailures = 0;
     closed = false;
     status;
     constructor(input) {
@@ -104,14 +116,17 @@ class WorkspaceChannel {
         this.reconcileIntervalMs = input.reconcileIntervalMs;
         this.debounceMs = input.debounceMs;
         this.syncBudgetMs = input.syncBudgetMs;
+        this.assetBudgetMs = input.assetBudgetMs;
         this.enableSse = input.enableSse;
         this.fetchImpl = input.fetchImpl;
         this.daemonMeta = input.daemonMeta;
         this.lastReconcileAt = input.nowFn();
         this.lastWatcherCheckAt = input.nowFn();
-        this.mirror = input.createMirror
-            ? input.createMirror(input.entry.root, input.clientId)
-            : new TeamMirror(input.entry.root, { budgetMs: input.syncBudgetMs, clientId: input.clientId });
+        this.assetLastReconcileAt = input.nowFn();
+        const makeMirror = input.createMirror ?? ((root, clientId) => new TeamMirror(root, { budgetMs: input.syncBudgetMs, clientId }));
+        this.docMirror = makeMirror(input.entry.root, input.clientId);
+        // The asset pass runs beside the document pass; sharing one mirror instance would mix their counters and clients.
+        this.assetMirror = makeMirror(input.entry.root, input.clientId);
         if (!this.enableSse) {
             this.syncMode = "polling";
             this.fallback = "polling";
@@ -122,6 +137,7 @@ class WorkspaceChannel {
                 root: input.entry.root,
                 onChange: (at) => {
                     this.dirtyAt = Math.max(this.dirtyAt ?? 0, at ?? this.nowFn());
+                    this.assetDirtyAt = Math.max(this.assetDirtyAt ?? 0, at ?? this.nowFn());
                 },
                 onError: (error) => {
                     void appendSyncdLog(this.env, `watcher-degraded root=${this.entry.root} err=${String(error)}`);
@@ -146,6 +162,10 @@ class WorkspaceChannel {
             pushed: 0,
             skipped: 0,
             conflicts: 0,
+            assets: { ...EMPTY_ASSET_SUMMARY },
+            assetMode: this.syncMode,
+            assetCursor: 0,
+            assetHeadSeq: 0,
             transportOk: true,
             needsAttention: false,
             phase: "idle",
@@ -162,7 +182,8 @@ class WorkspaceChannel {
         this.status.syncMode = this.syncMode;
         this.status.sseState = this.sseState;
         this.status.fallback = this.fallback;
-        return { ...this.status, warnings: [...this.status.warnings] };
+        this.status.assetMode = this.status.assetMode === "unsupported" ? "unsupported" : this.syncMode;
+        return { ...this.status, assets: { ...this.status.assets }, warnings: [...this.status.warnings] };
     }
     async ensureSseStarted() {
         if (!this.enableSse || this.sseStarted || this.closed)
@@ -210,9 +231,22 @@ class WorkspaceChannel {
         if (this.closed)
             return;
         if (event.type === "ready") {
+            if (event.assetHeadSeq > this.status.assetHeadSeq)
+                this.status.assetHeadSeq = event.assetHeadSeq;
+            if (event.assetHeadSeq > this.status.assetCursor)
+                this.assetDirtyAt = this.assetDirtyAt ?? this.nowFn();
             if (event.headSeq > this.status.cursor || event.resetRequired) {
                 this.remotePendingAt = this.remotePendingAt ?? this.nowFn();
             }
+            return;
+        }
+        if (event.type === "asset_change") {
+            if (event.originClientId && event.originClientId === this.clientId)
+                return;
+            if (event.seq > this.status.assetHeadSeq)
+                this.status.assetHeadSeq = event.seq;
+            if (event.seq > this.status.assetCursor)
+                this.assetDirtyAt = this.assetDirtyAt ?? this.nowFn();
             return;
         }
         if (event.type === "change") {
@@ -230,8 +264,13 @@ class WorkspaceChannel {
         }
     }
     async tick(now) {
-        if (this.closed || this.syncing)
+        if (this.closed)
             return;
+        if (this.syncing) {
+            // The document pass may run for its full budget; keep the 15 s heartbeat alive meanwhile.
+            await this.publishProjectDaemonState(now);
+            return;
+        }
         if (await disconnectRequested(this.entry.root, this.env)) {
             this.close();
             return;
@@ -268,6 +307,9 @@ class WorkspaceChannel {
                 this.lastReconcileAt = now;
             }
         }
+        const assetTrigger = this.nextAssetTrigger(now);
+        if (assetTrigger)
+            this.startAssetPass(assetTrigger, now);
         if (trigger) {
             await this.runSync(trigger, now);
             await this.ensureSseStarted();
@@ -283,7 +325,7 @@ class WorkspaceChannel {
             let result = null;
             for (let attempt = 0; !this.closed; attempt++) {
                 this.currentAbort = new AbortController();
-                result = await this.mirror.sync(false, this.currentAbort.signal, this.syncBudgetMs);
+                result = await this.docMirror.sync(false, this.currentAbort.signal, this.syncBudgetMs);
                 this.currentAbort = null;
                 if (result.lastError !== "sync busy" || attempt >= BUSY_RETRY_DELAYS_MS.length)
                     break;
@@ -328,6 +370,88 @@ class WorkspaceChannel {
             this.syncing = false;
         }
     }
+    nextAssetTrigger(now) {
+        if (this.assetRunning || this.status.halted !== null || now < this.assetNextAttemptAt)
+            return null;
+        if (this.assetStartupPending)
+            return "startup";
+        if (this.assetRetryPending) {
+            this.assetRetryPending = false;
+            return "retry";
+        }
+        if (this.assetDirtyAt !== null && now - this.assetDirtyAt >= REMOTE_COALESCE_MS) {
+            this.assetDirtyAt = null;
+            return "asset-change";
+        }
+        const interval = this.assetMode() === "unsupported"
+            ? this.reconcileIntervalMs
+            : this.syncMode === "sse" && this.sseState === "connected" ? this.reconcileIntervalMs : this.pollIntervalMs;
+        if (interval > 0 && now - this.assetLastReconcileAt >= interval)
+            return this.syncMode === "sse" && this.sseState === "connected" ? "reconcile" : "periodic";
+        return null;
+    }
+    assetMode() {
+        return this.status.assetMode;
+    }
+    startAssetPass(trigger, now) {
+        if (this.assetRunning || this.closed)
+            return;
+        this.assetRunning = true;
+        this.assetStartupPending = false;
+        this.assetRetryPending = false;
+        this.assetDirtyAt = null;
+        this.assetLastReconcileAt = now;
+        const controller = new AbortController();
+        this.assetAbort = controller;
+        this.assetTask = this.runAssetPass(trigger, controller).finally(() => {
+            this.assetRunning = false;
+            this.assetAbort = null;
+            this.assetTask = null;
+        });
+    }
+    async runAssetPass(trigger, controller) {
+        let result;
+        try {
+            result = await this.assetMirror.syncAssets(controller.signal, this.assetBudgetMs);
+        }
+        catch (error) {
+            this.status.lastError = error instanceof Error ? error.message : "asset_sync_failed";
+            this.status.assets = { ...this.status.assets, pending: Math.max(0, this.status.assets.pending) };
+            this.assetNextAttemptAt = this.nowFn() + Math.min(60_000, 15_000 * 2 ** Math.min(this.assetFailures++, 2));
+            return;
+        }
+        if (controller.signal.aborted || this.closed)
+            return;
+        const completedAt = this.nowFn();
+        this.status.assets = { ...result.assets };
+        this.status.assetCursor = result.assetCursor;
+        this.status.assetHeadSeq = Math.max(this.status.assetHeadSeq, result.assetHeadSeq);
+        if (result.assetMode === "unsupported") {
+            this.status.assetMode = "unsupported";
+        }
+        else
+            this.status.assetMode = this.syncMode;
+        if (result.warnings.length > 0) {
+            this.status.warnings = [...new Set([...this.status.warnings, ...result.warnings])].slice(-50);
+        }
+        if (result.lastError && result.lastError !== "asset_unsupported")
+            this.status.lastError = result.lastError;
+        if (result.lastError === "budget_exhausted") {
+            this.assetRetryPending = true;
+            this.assetNextAttemptAt = 0;
+        }
+        else if (!result.ok && result.lastError !== "asset_unsupported") {
+            this.assetNextAttemptAt = completedAt + Math.min(60_000, 15_000 * 2 ** Math.min(this.assetFailures++, 2));
+        }
+        else {
+            this.assetFailures = 0;
+            this.assetNextAttemptAt = 0;
+            this.status.lastSuccessAt = completedAt;
+        }
+        if (!result.ok || result.assets.conflicts > 0 || trigger === "startup" || trigger === "asset-change" || trigger === "file-change") {
+            await appendSyncdLog(this.env, `asset-sync root=${this.entry.root} trigger=${trigger} mode=${this.status.assetMode} ok=${result.ok} cursor=${result.assetCursor} head=${result.assetHeadSeq} pending=${result.assets.pending} conflicts=${result.assets.conflicts} bytes=${result.assets.bytes} error=${result.lastError ?? "none"}`);
+        }
+    }
     async publishProjectDaemonState(now) {
         const state = {
             schemaVersion: 1,
@@ -358,6 +482,10 @@ class WorkspaceChannel {
             pushed: this.status.pushed,
             skipped: this.status.skipped,
             conflicts: this.status.conflicts,
+            assets: this.status.assets,
+            assetMode: this.status.assetMode,
+            assetCursor: this.status.assetCursor,
+            assetHeadSeq: this.status.assetHeadSeq,
             transportOk: this.status.transportOk,
             needsAttention: this.status.needsAttention,
             phase: this.status.phase,
@@ -375,8 +503,12 @@ class WorkspaceChannel {
             return;
         this.closed = true;
         this.currentAbort?.abort();
+        this.assetAbort?.abort();
         this.sse?.close();
         this.watcher?.close();
+    }
+    async drain() {
+        await this.assetTask?.catch(() => { });
     }
 }
 export async function runSyncd(options = {}) {
@@ -388,6 +520,7 @@ export async function runSyncd(options = {}) {
     const reconcileIntervalMs = options.reconcileIntervalMs ?? envInt("VIBE_WORKBENCH_RECONCILE_INTERVAL_MS", DEFAULT_RECONCILE_INTERVAL_MS, env);
     const debounceMs = options.debounceMs ?? envInt("VIBE_WORKBENCH_DEBOUNCE_MS", DEFAULT_DEBOUNCE_MS, env);
     const syncBudgetMs = options.syncBudgetMs ?? envInt("VIBE_WORKBENCH_DAEMON_BUDGET_MS", 30_000, env);
+    const assetBudgetMs = options.assetBudgetMs ?? envInt("VIBE_ASSET_BUDGET_MS", 300_000, env);
     const startedAt = nowFn();
     const identity = buildIdentity();
     const paths = syncdPaths(env);
@@ -432,6 +565,7 @@ export async function runSyncd(options = {}) {
             }
             if (existing) {
                 existing.close();
+                await existing.drain();
                 channels.delete(canonical);
             }
             channels.set(canonical, new WorkspaceChannel({
@@ -444,6 +578,7 @@ export async function runSyncd(options = {}) {
                 reconcileIntervalMs,
                 debounceMs,
                 syncBudgetMs,
+                assetBudgetMs,
                 enableWatchers: options.enableWatchers !== false,
                 enableSse: options.enableSse !== false,
                 fetchImpl: options.fetchImpl,
@@ -455,6 +590,7 @@ export async function runSyncd(options = {}) {
         for (const [root, channel] of [...channels.entries()]) {
             if (!activeRoots.has(root)) {
                 channel.close();
+                await channel.drain();
                 channels.delete(root);
                 await appendSyncdLog(env, `workspace-detached root=${root}`);
             }
@@ -512,6 +648,7 @@ export async function runSyncd(options = {}) {
         regWatcher?.close();
         for (const channel of channels.values())
             channel.close();
+        await Promise.all([...channels.values()].map(channel => channel.drain()));
         channels.clear();
         process.removeListener("SIGTERM", onSignal);
         process.removeListener("SIGINT", onSignal);

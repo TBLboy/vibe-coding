@@ -176,6 +176,7 @@ export class WorkspaceSseClient {
                     type: "ready",
                     workspaceId: String(payload.workspaceId ?? this.options.workspaceId),
                     headSeq,
+                    assetHeadSeq: typeof payload.assetHeadSeq === "number" ? payload.assetHeadSeq : 0,
                     since,
                     resetRequired: payload.resetRequired === true,
                 });
@@ -190,6 +191,22 @@ export class WorkspaceSseClient {
                     path: payload.path,
                     op,
                     version: payload.version,
+                    ...(typeof payload.originClientId === "string" ? { originClientId: payload.originClientId } : {}),
+                });
+            }
+            else if (parsed.event === "asset_change") {
+                if (typeof payload.seq !== "number" || typeof payload.path !== "string" || typeof payload.version !== "number")
+                    return;
+                const op = payload.op === "delete" ? "delete" : "upsert";
+                this.options.onEvent({
+                    type: "asset_change",
+                    seq: payload.seq,
+                    path: payload.path,
+                    op,
+                    version: payload.version,
+                    ...(typeof payload.hash === "string" ? { hash: payload.hash } : {}),
+                    ...(typeof payload.size === "number" ? { size: payload.size } : {}),
+                    ...(typeof payload.mediaType === "string" ? { mediaType: payload.mediaType } : {}),
                     ...(typeof payload.originClientId === "string" ? { originClientId: payload.originClientId } : {}),
                 });
             }

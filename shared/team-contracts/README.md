@@ -1,6 +1,6 @@
 # Shared team contracts
 
-Protocol files used by the headless Workbench server and the Codex plugin. They define the path layout, the local binding record, the file manifest and the change-feed messages, so both components read and write the same formats.
+Protocol files used by the headless Workbench server and the Codex plugin. They define the path layout, the local binding record, the file manifest and the change-feed and asset-change-feed messages, so both components read and write the same formats.
 
 | File | Contract |
 |---|---|
@@ -8,6 +8,7 @@ Protocol files used by the headless Workbench server and the Codex plugin. They 
 | `binding.ts` | Directory-to-workspace binding record and its single-binding check |
 | `manifest.ts` | Local file manifest, content hashing and local-change classification |
 | `change-feed.ts` | Change messages the server returns for incremental sync |
+| `asset-change-feed.ts` | Asset change messages for `.vibe/docs/` attachments, including hash, size and media type |
 
 ## One shared copy
 
@@ -22,5 +23,5 @@ Drift guard:
 ## Changing a contract
 
 1. Make the change as one focused commit and run the relevant tests.
-2. Regenerate the list: `cd shared/team-contracts && shasum -a 256 binding.test.ts binding.ts change-feed.test.ts change-feed.ts layout.ts limits.ts manifest.test.ts manifest.ts > SHA256SUMS` (add any new file to the command).
+2. Regenerate the list: `cd shared/team-contracts && shasum -a 256 asset-change-feed.test.ts asset-change-feed.ts binding.test.ts binding.ts change-feed.test.ts change-feed.ts layout.ts limits.ts manifest.test.ts manifest.ts > SHA256SUMS` (add any new file to the command).
 3. Apply the same change to every vendored copy and rerun its contract tests.

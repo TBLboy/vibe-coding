@@ -1,23 +1,40 @@
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { parseManifest, serializeManifest, hashContent, type Manifest } from '../../shared/team-contracts/manifest.ts';
 import { validateChanges } from '../../shared/team-contracts/change-feed.ts';
 import { validateSyncPath } from '../../shared/team-contracts/layout.ts';
 import { loadCredentials, type Credentials } from './binding.ts';
-import { stateDir, workspaceStateDir, migrateLegacyState, withStateLock } from './device-state.ts';
+import { stateDir, workspaceStateDir, migrateLegacyState, withStateLock, withAssetStateLock } from './device-state.ts';
 import { SafeFiles } from './files.ts';
 import { TeamClient, TeamError, object } from './client.ts';
+import { AssetClient, type AssetMetadata } from './asset-client.ts';
 import { decodeText, validText } from "../../shared/team-contracts/limits.ts";
 import { scanSyncFiles, MAX_SYNC_BYTES } from './scan.ts';
 import { planPull, planPush } from './sync-plan.ts';
-import { clearConflict, getConflict, listConflicts, recordConflict, preserveRecovery } from './conflicts.ts';
+import { clearConflict, getConflict, listConflicts, recordConflict, preserveRecovery, recordAssetConflict, resolveAssetConflict, assetRecoveryFile, type Conflict } from './conflicts.ts';
+import { emptyAssetManifest, loadAssetManifest, saveAssetManifest, assetEntry, setAssetEntry, removeAssetEntry, type AssetManifest } from './asset-manifest.ts';
+import type { AssetChange } from '../../shared/team-contracts/asset-change-feed.ts';
+import type { AssetMode, AssetSyncSummary } from './status.ts';
 
 const hash = (b: Buffer | null): string | null => (b === null ? null : hashContent(b));
 // Keep each page small enough to return and checkpoint within the daemon budget.
 // Workbench includes document bytes in change-feed pages; 200 records can exceed
 // both the client response cap and a short sync budget on a remote tunnel.
 const PULL_BATCH_LIMIT = 25;
+const ASSET_PAGE_LIMIT = 500;
+
+function mediaTypeForPath(path: string): string {
+  const extension = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
+  if (extension === 'pdf') return 'application/pdf';
+  if (extension === 'png') return 'image/png';
+  if (extension === 'jpg' || extension === 'jpeg') return 'image/jpeg';
+  if (extension === 'gif') return 'image/gif';
+  if (extension === 'webp') return 'image/webp';
+  if (extension === 'txt') return 'text/plain';
+  return 'application/octet-stream';
+}
 
 
 export type SyncPhase = 'idle' | 'pull' | 'push' | 'resolve' | 'complete';
@@ -38,6 +55,10 @@ export interface SyncResult {
   conflicts: number;
   halted: string | null;
   phase: SyncPhase;
+  assets: AssetSyncSummary;
+  assetMode: AssetMode;
+  assetCursor: number;
+  assetHeadSeq: number;
 }
 export interface ConflictResolutionInput { path: string; resolution: string; content?: string }
 
@@ -48,8 +69,10 @@ export class TeamMirror {
   readonly options: { budgetMs?: number; now?: () => number; clientId?: string };
   workspace: { type: string } | null = null;
   private manifest: Manifest = { schemaVersion: 1, cursor: 0, entries: {} };
+  private assetManifest: AssetManifest = emptyAssetManifest();
   private creds: Credentials | null = null;
   private client: TeamClient | null = null;
+  private assetClient: AssetClient | null = null;
   private dir = '';
   private deadline = 0;
   private signal?: AbortSignal;
@@ -66,6 +89,10 @@ export class TeamMirror {
   private phase: SyncPhase = 'idle';
   private transportOk = true;
   private conflictCount = 0;
+  private assetMode: AssetMode = 'sse';
+  private assetHeadSeq = 0;
+  private assetBytes = 0;
+  private assetSchemaUnsupported = false;
   private failures = 0;
   private nextAttempt = 0;
 
@@ -90,17 +117,42 @@ export class TeamMirror {
       conflicts: this.conflictCount,
       halted: this.halted,
       phase: this.phase,
+      assets: {
+        pending: this.pending, pulled: this.pulled, pushed: this.pushed, skipped: this.skipped,
+        conflicts: this.conflictCount, bytes: this.assetBytes,
+      },
+      assetMode: this.assetMode,
+      assetCursor: this.assetManifest.cursor,
+      assetHeadSeq: this.assetHeadSeq,
     };
   }
   private warn(m: string): void { this.warnings.add(m); if (this.warnings.size > 100) this.warnings.delete(this.warnings.values().next().value!); }
   private check(): void { if (this.signal?.aborted || Date.now() >= this.deadline) throw new TeamError('budget_exhausted'); }
   private entry(path: string) { return Object.hasOwn(this.manifest.entries, path) ? this.manifest.entries[path] : undefined; }
+  private asset(path: string) { return path.startsWith('.vibe/docs/') ? assetEntry(this.assetManifest, path) : undefined; }
   private setEntry(path: string, version: number, h: string | null): void {
     if (h === null) delete this.manifest.entries[path];
     else Object.defineProperty(this.manifest.entries, path, { value: { version, hash: h }, enumerable: true, configurable: true, writable: true });
   }
+  private setAsset(path: string, version: number, h: string, size: number, mtimeMs: number): void {
+    this.assetManifest = setAssetEntry(this.assetManifest, path, { version, hash: h, size, mtimeMs });
+  }
+  private removeAsset(path: string): void {
+    this.assetManifest = removeAssetEntry(this.assetManifest, path);
+  }
+  private setAssetCursor(seq: number): void {
+    this.assetManifest = { ...this.assetManifest, cursor: seq };
+  }
+  private async saveAssets(): Promise<void> {
+    await saveAssetManifest(this.dir, this.assetManifest);
+  }
+  private async loadAssets(): Promise<void> {
+    const loaded = await loadAssetManifest(this.dir);
+    this.assetManifest = loaded.manifest;
+    if (loaded.warning) this.warn(loaded.warning);
+  }
   private selectState(dir:string):void {
-    if(this.dir!==dir){this.dir=dir;this.halted=null;this.nextAttempt=0;this.failures=0;this.lastError=null;this.lastSyncAt=null;this.conflictCount=0;this.warnings.clear();this.pending=0;this.pendingTotal=0;this.pendingProcessed=0;this.pulled=0;this.pushed=0;this.skipped=0;this.phase='idle';this.transportOk=true;this.manifest={schemaVersion:1,cursor:0,entries:{}};}
+    if(this.dir!==dir){this.dir=dir;this.halted=null;this.nextAttempt=0;this.failures=0;this.lastError=null;this.lastSyncAt=null;this.conflictCount=0;this.warnings.clear();this.pending=0;this.pendingTotal=0;this.pendingProcessed=0;this.pulled=0;this.pushed=0;this.skipped=0;this.phase='idle';this.transportOk=true;this.manifest={schemaVersion:1,cursor:0,entries:{}};this.assetManifest=emptyAssetManifest();this.assetClient=null;this.assetMode='sse';this.assetHeadSeq=0;this.assetBytes=0;this.assetSchemaUnsupported=false;}
   }
   private async loadManifest(): Promise<Manifest> {
     try { return parseManifest(await readFile(join(this.dir, 'manifest.json'), 'utf8')); }
@@ -136,6 +188,45 @@ export class TeamMirror {
   /** Cloud state for one path arrives (content null = deleted). Local unsynced work is never overwritten; it goes to the conflict store. */
   private async applyRemote(path: string, content: string | null, version: number, h: string | null): Promise<void> {
     this.check();
+    const other = this.asset(path);
+    if (other && content === null) {
+      // The other kind still owns the local file; its pass reconciles the path.
+      this.setEntry(path, version, null);
+      await this.save();
+      return;
+    }
+    if (other && content !== null) {
+      if (!validText(content) || Buffer.byteLength(content) > MAX_SYNC_BYTES) throw new TeamError('invalid_content');
+      let liveAsset = false;
+      try { const current = await this.currentAsset(path); liveAsset = current !== null && !current.deleted; }
+      catch (error) {
+        if (!(error instanceof TeamError) || (error.status !== 405 && error.status !== 501)) throw error;
+      }
+      if (liveAsset) {
+        // The server still has this path as an asset; the document change is stale.
+        this.setEntry(path, version, h);
+        await this.save();
+        return;
+      }
+      const info = await this.files.stat(path);
+      const local = info === null ? null : await this.files.hash(path);
+      const localHash = local?.hash ?? null;
+      if (info !== null && localHash !== other.hash) {
+        await recordAssetConflict(this.dir, {
+          path, kind: 'both_modified', localFile: await this.files.path(path), localHash, localSize: info.size,
+          remoteHash: h, remoteSize: Buffer.byteLength(content), baseVersion: other.version, remoteVersion: version,
+        });
+        this.warn(`conflict: ${path}`);
+        this.conflictCount = (await listConflicts(this.dir)).length;
+      }
+      this.removeAsset(path);
+      await this.saveAssets();
+      await this.files.remove(path, localHash ?? undefined);
+      await this.files.write(path, content, null);
+      this.setEntry(path, version, h);
+      await this.save();
+      return;
+    }
     const snap = await this.files.read(path), e = this.entry(path), plan = planPull(e, hash(snap), h);
     if (snap !== null) { if (snap.length > MAX_SYNC_BYTES) {this.warn(`blocked (over 1 MiB): ${path}`);throw new TeamError('local_file_too_large');} try{decodeText(snap);}catch{this.warn(`blocked (not UTF-8): ${path}`);throw new TeamError('local_invalid_utf8');} }
     if (content !== null && (!validText(content) || Buffer.byteLength(content)>MAX_SYNC_BYTES)) throw new TeamError('invalid_content');
@@ -191,10 +282,12 @@ export class TeamMirror {
   private async push(): Promise<void> {
     const scan = await scanSyncFiles(this.root, () => this.check());
     scan.warnings.forEach((w) => this.warn(w));
+    const assetPaths = new Set(scan.assets.map((asset) => asset.path));
     const candidates = [...new Set([...scan.files, ...Object.keys(this.manifest.entries)])].sort();
     const jobs: string[] = [];
     for (const path of candidates) {
       this.check();
+      if (assetPaths.has(path) || this.asset(path)) continue;
       if (!validateSyncPath(path).ok) throw new TeamError('unsafe_manifest_path');
       const snap = await this.files.read(path), plan = planPush(this.entry(path), hash(snap));
       if (plan.action === 'noop') continue;
@@ -249,6 +342,7 @@ export class TeamMirror {
     let reconciled = 0;
     for (const conflict of await listConflicts(this.dir)) {
       if (!preexisting.has(conflict.path)) continue;
+      if (conflict.fileKind === 'asset') continue;
       const entry = this.entry(conflict.path);
       if (!entry) continue;
       const snap = await this.files.read(conflict.path);
@@ -275,9 +369,11 @@ export class TeamMirror {
     await migrateLegacyState(stateDir(real), this.creds);
     this.selectState(workspaceStateDir(stateDir(real), this.creds));
     this.manifest = await this.loadManifest();
+    await this.loadAssets();
     this.signal = signal;
     this.deadline = Date.now() + (budgetMs ?? this.options.budgetMs ?? 60000);
     this.client = new TeamClient(this.creds.serverUrl, this.creds.key);
+    this.assetClient = new AssetClient(this.creds.serverUrl, this.creds.key, this.creds.workspaceId);
     this.lastError = null;
     this.transportOk = true;
     this.pending = 0;
@@ -295,6 +391,7 @@ export class TeamMirror {
     this.check();
     const conflict = await getConflict(this.dir, path);
     if (!conflict) throw new TeamError('no_such_conflict');
+    if (conflict.fileKind === 'asset') return this.resolveAssetConflictLocked(conflict, resolution);
     const doc = await this.current(path);
     const cloudVersion = doc?.version ?? 0;
     if (cloudVersion !== conflict.remoteVersion) {
@@ -372,6 +469,439 @@ export class TeamMirror {
     });
   }
 
+  private async currentAsset(path: string): Promise<{ version: number; deleted: boolean; hash: string | null; size: number | null; mediaType: string | null } | null> {
+    try {
+      const versions = await this.assetClient!.assetHistory(path, { deadline: this.deadline, signal: this.signal });
+      const current = versions.at(-1);
+      if (!current) return null;
+      return { version: current.version, deleted: current.op === 'delete', hash: current.hash, size: current.size, mediaType: current.mediaType };
+    } catch (error) { if (error instanceof TeamError && error.status === 404) return null; throw error; }
+  }
+
+  private async localAsset(path: string): Promise<{ hash: string | null; size: number | null; mtimeMs: number | null }> {
+    const info = await this.files.stat(path);
+    if (info === null) return { hash: null, size: null, mtimeMs: null };
+    const baseline = this.asset(path);
+    if (baseline && baseline.size === info.size && baseline.mtimeMs === info.mtimeMs) {
+      return { hash: baseline.hash, size: info.size, mtimeMs: info.mtimeMs };
+    }
+    const current = await this.files.hash(path);
+    if (current === null) return { hash: null, size: null, mtimeMs: null };
+    return { hash: current.hash, size: current.size, mtimeMs: current.mtimeMs };
+  }
+
+  private async downloadAssetVersion(path: string, version: number, expectedHash: string, expectedSize: number): Promise<void> {
+    const got = await this.assetClient!.getAsset(path, { version, deadline: this.deadline, signal: this.signal });
+    try {
+      const written = await this.files.writeStream(path, got.body, { expectedHash, expectedSize, signal: this.signal });
+      this.setAsset(path, got.version, written.hash, written.size, written.mtimeMs);
+      this.assetBytes += written.size;
+    } catch (error) { got.body.destroy(); throw error; }
+  }
+
+  private async recordAssetConflictState(
+    path: string, kind: 'both_modified' | 'remote_deleted_local_modified' | 'local_deleted_remote_modified',
+    localHash: string | null, remoteHash: string | null, remoteSize: number | null, baseVersion: number, remoteVersion: number,
+  ): Promise<void> {
+    const info = localHash === null ? null : await this.files.stat(path);
+    await recordAssetConflict(this.dir, {
+      path, kind, localFile: info === null ? null : await this.files.path(path), localHash, localSize: info?.size ?? null,
+      remoteHash, remoteSize, baseVersion, remoteVersion,
+    });
+    this.warn(`conflict: ${path}`);
+    this.conflictCount = (await listConflicts(this.dir)).length;
+  }
+
+  private async localDocument(path: string): Promise<boolean> {
+    const info = await this.files.stat(path);
+    if (info === null || info.size > MAX_SYNC_BYTES) return false;
+    const bytes = await this.files.read(path);
+    if (bytes === null) return false;
+    try { decodeText(bytes); return true; } catch { return false; }
+  }
+
+  private async applyAssetChange(change: AssetChange): Promise<void> {
+    const path = change.path;
+    if (await this.localDocument(path)) {
+      // The path is locally a document; its pass owns the kind switch.
+      if (change.op === 'upsert') this.setAsset(path, change.version, change.hash!, change.size!, 0);
+      return;
+    }
+    const baseline = this.asset(path), doc = this.entry(path), local = await this.localAsset(path);
+    // The feed includes our own writes; a version we already hold cannot override newer local work.
+    if (baseline && change.version <= baseline.version) return;
+    const remoteHash = change.op === 'upsert' ? change.hash! : null;
+    if (change.op === 'delete' && doc) {
+      this.removeAsset(path);
+      await this.saveAssets();
+      return;
+    }
+    if (change.op === 'upsert' && doc) {
+      if (local.hash !== null && local.hash !== doc.hash) {
+        await this.recordAssetConflictState(path, 'both_modified', local.hash, remoteHash, change.size ?? null, doc.version, change.version);
+      }
+      this.setEntry(path, 0, null);
+      await this.save();
+      await this.downloadAssetVersion(path, change.version, remoteHash!, change.size!);
+      return;
+    }
+    const plan = planPull(baseline, local.hash, remoteHash);
+    if (plan.action === 'conflict') {
+      await this.recordAssetConflictState(path, plan.kind, local.hash, remoteHash, change.size ?? null, baseline?.version ?? 0, change.version);
+    }
+    if (plan.action === 'adopt') {
+      if (change.op === 'delete') this.removeAsset(path);
+      else this.setAsset(path, change.version, remoteHash!, change.size!, local.mtimeMs ?? 0);
+      return;
+    }
+    if (change.op === 'delete') {
+      await this.files.remove(path, local.hash ?? undefined);
+      this.removeAsset(path);
+    } else {
+      await this.downloadAssetVersion(path, change.version, remoteHash!, change.size!);
+    }
+  }
+
+  /** The server's schema is the capability gate; a single asset 404 never is. */
+  private async schemaSupportsAssets(): Promise<boolean | null> {
+    try {
+      const response = await fetch(`${this.creds!.serverUrl}/api/healthz`, {
+        headers: { accept: 'application/json' },
+        redirect: 'error',
+        signal: this.signal ? AbortSignal.any([this.signal, AbortSignal.timeout(4000)]) : AbortSignal.timeout(4000),
+      });
+      if (!response.ok) return null;
+      const body: unknown = await response.json();
+      if (!body || typeof body !== 'object' || typeof (body as { schemaVersion?: unknown }).schemaVersion !== 'number') return null;
+      return (body as { schemaVersion: number }).schemaVersion >= 8;
+    } catch { return null; }
+  }
+
+  private async pullAssetFeed(): Promise<void> {
+    let since = this.assetManifest.cursor, head = since;
+    const merged = new Map<string, AssetChange>();
+    for (;;) {
+      this.check();
+      const batch = await this.assetClient!.assetChanges(since, ASSET_PAGE_LIMIT, { deadline: this.deadline, signal: this.signal })
+        .catch((error: unknown) => {
+          // The feed route itself is the capability gate; a single missing asset is not.
+          if (error instanceof TeamError && error.status === 404) throw new TeamError('asset_unsupported', 404);
+          throw error;
+        });
+      head = batch.headSeq;
+      this.assetHeadSeq = head;
+      const changes = batch.changes as AssetChange[];
+      if (changes.length === 0) {
+        if (since !== head) throw new TeamError('invalid_batch');
+        break;
+      }
+      for (const change of changes) {
+        merged.set(change.path, change);
+        since = change.seq;
+      }
+      if (since >= head) break;
+    }
+    for (const change of [...merged.values()].sort((a, b) => a.seq - b.seq)) {
+      this.check();
+      await this.applyAssetChange(change);
+      this.setAssetCursor(change.seq);
+      await this.saveAssets();
+      this.pulled++;
+    }
+  }
+
+  private async switchDocumentToAsset(path: string, baseline: { version: number; hash: string }): Promise<boolean> {
+    try {
+      await this.request(this.docUrl(path), 'DELETE', undefined, { 'if-match': String(baseline.version) });
+    } catch (error) {
+      if (!(error instanceof TeamError) || (error.status !== 404 && error.status !== 409)) throw error;
+      if (error.status === 409) {
+        const doc = await this.current(path);
+        if (doc && doc.content !== null) { this.warn(`kind switch blocked by changed document: ${path}`); return false; }
+      }
+    }
+    this.setEntry(path, 0, null);
+    await this.save();
+    return true;
+  }
+
+  private async switchAssetToDocument(path: string): Promise<void> {
+    const baseline = this.asset(path);
+    if (!baseline) return;
+    try {
+      await this.assetClient!.deleteAsset(path, { expectedVersion: baseline.version, clientId: this.options.clientId, deadline: this.deadline, signal: this.signal });
+    } catch (error) {
+      if (!(error instanceof TeamError) || (error.status !== 404 && error.status !== 409)) throw error;
+      if (error.status === 409) {
+        const current = await this.currentAsset(path);
+        if (!current || !current.deleted) { this.warn(`kind switch blocked by changed asset: ${path}`); return; }
+      }
+    }
+    this.removeAsset(path);
+    await this.saveAssets();
+    const bytes = await this.files.read(path);
+    if (bytes === null) return;
+    const content = decodeText(bytes);
+    const doc = await this.current(path);
+    try {
+      const result = await this.request(this.docUrl(path), 'PUT', { content }, { 'if-match': String(doc?.version ?? 0) });
+      if (!Number.isSafeInteger(result.version) || result.version < 1 || result.hash !== hashContent(content)) throw new TeamError('invalid_response');
+      this.setEntry(path, result.version, hashContent(content));
+      await this.save();
+      this.pushed++;
+    } catch (error) {
+      if (error instanceof TeamError && error.status === 409) this.warn(`document changed after asset switch: ${path}`);
+      else throw error;
+    }
+  }
+
+  private async reconcileAssetConflict(
+    path: string, current: { version: number; deleted: boolean; hash: string | null; size: number | null; mediaType: string | null },
+  ): Promise<void> {
+    await this.applyAssetChange({
+      seq: this.assetManifest.cursor, path, op: current.deleted ? 'delete' : 'upsert', version: current.version,
+      ...(current.deleted ? {} : { hash: current.hash!, size: current.size!, mediaType: current.mediaType! }),
+    });
+    await this.saveAssets();
+  }
+
+  private async pushAsset(path: string, size: number): Promise<void> {
+    const local = await this.localAsset(path), baseline = this.asset(path), plan = planPush(baseline, local.hash);
+    if (plan.action === 'noop') {
+      if (baseline && local.mtimeMs !== null && baseline.mtimeMs !== local.mtimeMs) {
+        this.setAsset(path, baseline.version, baseline.hash, baseline.size, local.mtimeMs);
+        await this.saveAssets();
+      }
+      return;
+    }
+    if (local.hash === null || local.size === null || local.size !== size) return;
+    const file = await this.files.path(path);
+    try {
+      const result = await this.assetClient!.putAsset(path, file, {
+        hash: local.hash, size: local.size, mediaType: mediaTypeForPath(path),
+        expectedVersion: plan.baseVersion, clientId: this.options.clientId, deadline: this.deadline, signal: this.signal,
+      });
+      this.setAsset(path, result.version, result.hash!, result.size!, local.mtimeMs ?? 0);
+      await this.saveAssets();
+      this.assetBytes += local.size;
+      this.pushed++;
+    } catch (error) {
+      if (!(error instanceof TeamError)) throw error;
+      if (error.status === 405 || error.status === 501) throw new TeamError('asset_unsupported', error.status);
+      if (error.status === 410) throw error;
+      if (error.status === 413) {
+        this.warn(`${error.code}: ${path}`);
+        this.lastError = error.code;
+        this.skipped++;
+        return;
+      }
+      if (error.status === 409) {
+        if (error.code === 'path_kind_conflict' || error.code === 'source_path_conflict') { this.warn(`${error.code}: ${path}`); return; }
+        const current = await this.currentAsset(path);
+        if (!current) { this.warn(`asset conflict without current metadata: ${path}`); return; }
+        if (current.deleted) {
+          // A tombstone still owns the version; reviving must advance it, not start over.
+          try {
+            const revived = await this.assetClient!.putAsset(path, file, {
+              hash: local.hash, size: local.size, mediaType: mediaTypeForPath(path),
+              expectedVersion: current.version, clientId: this.options.clientId, deadline: this.deadline, signal: this.signal,
+            });
+            this.setAsset(path, revived.version, revived.hash!, revived.size!, local.mtimeMs ?? 0);
+            await this.saveAssets();
+            this.assetBytes += local.size;
+            this.pushed++;
+          } catch (retry) {
+            if (!(retry instanceof TeamError) || retry.status !== 409) throw retry;
+            const latest = await this.currentAsset(path);
+            if (!latest) { this.warn(`asset conflict without current metadata: ${path}`); return; }
+            await this.reconcileAssetConflict(path, latest);
+          }
+          return;
+        }
+        await this.reconcileAssetConflict(path, current);
+        return;
+      }
+      if (error.status === 404) { this.warn(`asset missing after upload attempt: ${path}`); return; }
+      throw error;
+    }
+  }
+
+  private async deleteAssetRemote(path: string): Promise<void> {
+    const baseline = this.asset(path);
+    if (!baseline) return;
+    let info;
+    try { info = await this.files.stat(path); }
+    catch { this.warn(`blocked (unsafe filesystem path): ${path}`); this.skipped++; return; }
+    if (info !== null) { this.warn(`blocked (over 50 MB or unreadable): ${path}`); this.skipped++; return; }
+    try {
+      const result = await this.assetClient!.deleteAsset(path, { expectedVersion: baseline.version, clientId: this.options.clientId, deadline: this.deadline, signal: this.signal });
+      // Keep the tombstone version so a local re-create and our own feed echo both advance from it.
+      this.setAsset(path, result.version, baseline.hash, baseline.size, baseline.mtimeMs);
+      await this.saveAssets();
+      this.pushed++;
+    } catch (error) {
+      if (!(error instanceof TeamError)) throw error;
+      if (error.status === 405 || error.status === 501) throw new TeamError('asset_unsupported', error.status);
+      if (error.status === 404) { this.removeAsset(path); await this.saveAssets(); return; }
+      if (error.status === 409) {
+        const current = await this.currentAsset(path);
+        if (!current) { this.removeAsset(path); await this.saveAssets(); return; }
+        await this.reconcileAssetConflict(path, current);
+        return;
+      }
+      throw error;
+    }
+  }
+
+  private async pushAssets(): Promise<void> {
+    const scan = await scanSyncFiles(this.root, () => this.check());
+    scan.warnings.forEach((warning) => this.warn(warning));
+    const documents = new Set(scan.documents), assets = new Map(scan.assets.map((asset) => [asset.path, asset.size]));
+    const handled = new Set<string>();
+    this.pendingTotal = documents.size + assets.size + Object.keys(this.assetManifest.entries).length;
+    this.pendingProcessed = 0;
+    for (const path of documents) {
+      this.check();
+      if (!this.asset(path)) continue;
+      await this.switchAssetToDocument(path);
+      handled.add(path);
+      this.pendingProcessed++;
+    }
+    for (const [path, size] of assets) {
+      this.check();
+      if (handled.has(path)) continue;
+      const doc = this.entry(path);
+      if (doc && !(await this.switchDocumentToAsset(path, doc))) { handled.add(path); this.pendingProcessed++; continue; }
+      await this.pushAsset(path, size);
+      handled.add(path);
+      this.pendingProcessed++;
+    }
+    for (const path of Object.keys(this.assetManifest.entries)) {
+      this.check();
+      if (handled.has(path) || documents.has(path) || assets.has(path)) continue;
+      await this.deleteAssetRemote(path);
+      this.pendingProcessed++;
+    }
+    this.pending = Math.max(0, this.pendingTotal - this.pendingProcessed);
+  }
+
+  async syncAssets(signal?: AbortSignal, budgetMs?: number): Promise<SyncResult> {
+    const now = (this.options.now ?? Date.now)();
+    const real = await realpath(this.root);
+    // A separate asset lock serializes asset passes without blocking the document pass or heartbeat.
+    return withAssetStateLock(stateDir(real), async () => {
+    try {
+      this.creds = await loadCredentials(this.root);
+      await migrateLegacyState(stateDir(real), this.creds);
+      this.selectState(workspaceStateDir(stateDir(real), this.creds));
+      if (this.halted) return this.status();
+      this.manifest = await this.loadManifest();
+      await this.loadAssets();
+      this.workspace = { type: this.creds.workspaceType };
+      this.signal = signal;
+      this.deadline = Date.now() + (budgetMs ?? 300000);
+      this.lastError = null; this.transportOk = true; this.pending = 0; this.pendingTotal = 0; this.pendingProcessed = 0;
+      this.pulled = 0; this.pushed = 0; this.skipped = 0; this.phase = 'pull';
+      this.assetBytes = 0; this.assetHeadSeq = 0; this.assetMode = 'sse';
+      this.conflictCount = (await listConflicts(this.dir)).length;
+      this.client = new TeamClient(this.creds.serverUrl, this.creds.key);
+      this.assetClient = new AssetClient(this.creds.serverUrl, this.creds.key, this.creds.workspaceId);
+      if (this.assetSchemaUnsupported || await this.schemaSupportsAssets() === false) {
+        this.assetSchemaUnsupported = true;
+        throw new TeamError('asset_unsupported');
+      }
+      await this.pullAssetFeed();
+      this.phase = 'push';
+      await this.pushAssets();
+      this.phase = 'complete';
+      this.lastSyncAt = now; this.halted = null; this.failures = 0; this.nextAttempt = 0;
+      return this.status();
+    } catch (error) {
+      const te = error instanceof TeamError ? error : null;
+      if (te && (te.status === 405 || te.status === 501 || te.code === 'asset_unsupported')) {
+        this.warn('asset endpoints are unsupported; local files kept');
+        this.lastError = 'asset_unsupported';
+        this.assetMode = 'unsupported';
+        this.phase = 'complete';
+        this.pending = Math.max(0, this.pendingTotal - this.pendingProcessed);
+        return this.status();
+      }
+      this.lastError = te ? (te.status === 410 ? 'workspace_archived' : te.code) : error instanceof Error && /busy|symlink|collision|local_changed/iu.test(error.message) ? error.message : 'local_sync_failed';
+      this.transportOk = te?.code === 'budget_exhausted';
+      if (this.dir) { const conflicts = await listConflicts(this.dir).catch(() => null); if (conflicts) this.conflictCount = conflicts.length; }
+      this.pending = Math.max(0, this.pendingTotal - this.pendingProcessed);
+      if (te && (te.status === 401 || te.status === 403 || te.status === 410)) this.halted = this.lastError;
+      if (te?.code === 'budget_exhausted') { this.failures = 0; this.nextAttempt = now; }
+      else if (te && (te.code === 'network_unavailable' || te.status >= 500)) this.nextAttempt = now + Math.min(120000, 15000 * 2 ** Math.min(this.failures++, 3));
+      return this.status();
+    }
+    });
+  }
+
+  async restoreAsset(path: string, version: number, signal?: AbortSignal, budgetMs?: number): Promise<AssetMetadata> {
+    const real = await realpath(this.root);
+    return withStateLock(stateDir(real), async () => {
+      await this.prepareMutation(real, signal, budgetMs, 'push');
+      const baseline = this.asset(path);
+      if (!baseline) throw new TeamError('asset_not_found', 404);
+      const result = await this.assetClient!.restoreAsset(path, version, {
+        expectedVersion: baseline.version, clientId: this.options.clientId, deadline: this.deadline, signal: this.signal,
+      });
+      await this.downloadAssetVersion(path, result.version, result.hash!, result.size!);
+      await this.saveAssets();
+      this.phase = 'complete';
+      return result;
+    });
+  }
+
+  private async resolveAssetConflictLocked(conflict: Conflict, resolution: string): Promise<Record<string, unknown>> {
+    this.check();
+    const current = await this.currentAsset(conflict.path);
+    const remoteVersion = current?.version ?? 0;
+    if (remoteVersion !== conflict.remoteVersion) {
+      const updated = await recordAssetConflict(this.dir, {
+        path: conflict.path, kind: conflict.kind, localFile: null, localHash: conflict.localHash ?? null, localSize: conflict.localSize ?? null,
+        remoteHash: current?.hash ?? null, remoteSize: current?.size ?? null, baseVersion: conflict.baseVersion, remoteVersion,
+      });
+      return { status: 'cloud_changed', path: updated.path, kind: updated.kind, fileKind: updated.fileKind, remoteVersion };
+    }
+    let action: ReturnType<typeof resolveAssetConflict>;
+    try { action = resolveAssetConflict(conflict, resolution); }
+    catch { throw new TeamError('invalid_resolution'); }
+    if (action === 'delete_local' && current && !current.deleted) throw new TeamError('cloud_not_deleted');
+    if (action === 'download_asset') {
+      if (!current || current.deleted) {
+        await this.files.remove(conflict.path, conflict.localHash ?? undefined);
+        this.removeAsset(conflict.path);
+      } else await this.downloadAssetVersion(conflict.path, current.version, current.hash!, current.size!);
+    } else if (action === 'delete_local') {
+      await this.files.remove(conflict.path, conflict.localHash ?? undefined);
+      this.removeAsset(conflict.path);
+    } else if (action === 'delete_remote') {
+      if (current && !current.deleted) await this.assetClient!.deleteAsset(conflict.path, {
+        expectedVersion: current.version, clientId: this.options.clientId, deadline: this.deadline, signal: this.signal,
+      });
+      await this.files.remove(conflict.path, conflict.localHash ?? undefined);
+      this.removeAsset(conflict.path);
+    } else {
+      const recovery = assetRecoveryFile(this.dir, conflict);
+      if (recovery === null || conflict.localHash == null || conflict.localSize == null) throw new TeamError('recovery_missing');
+      const localHash = conflict.localHash, localSize = conflict.localSize;
+      const stream = createReadStream(recovery);
+      const written = await this.files.writeStream(conflict.path, stream, { expectedHash: localHash, expectedSize: localSize, signal: this.signal })
+        .catch((error) => { stream.destroy(); throw error; });
+      const result = await this.assetClient!.putAsset(conflict.path, recovery, {
+        hash: localHash, size: localSize, mediaType: mediaTypeForPath(conflict.path),
+        expectedVersion: current?.version ?? 0, clientId: this.options.clientId, deadline: this.deadline, signal: this.signal,
+      });
+      this.setAsset(conflict.path, result.version, written.hash, written.size, written.mtimeMs);
+    }
+    await this.saveAssets();
+    await clearConflict(this.dir, conflict.path);
+    this.conflictCount = (await listConflicts(this.dir)).length;
+    return { status: 'resolved', path: conflict.path, resolution, remainingConflicts: this.conflictCount };
+  }
+
   /** Read-only: how many local changes are waiting and how many conflicts are unresolved. */
   async inspect(): Promise<SyncResult> {
     const dir=stateDir(await realpath(this.root));
@@ -380,9 +910,12 @@ export class TeamMirror {
     await migrateLegacyState(dir,this.creds);
     this.selectState(workspaceStateDir(dir,this.creds));
     this.manifest = await this.loadManifest();
+    await this.loadAssets();
     const scan = await scanSyncFiles(this.root);
+    const assets = new Set(scan.assets.map((asset) => asset.path));
     let pending = 0;
     for (const path of new Set([...scan.files, ...Object.keys(this.manifest.entries)])) {
+      if (assets.has(path) || this.asset(path)) continue;
       if (planPush(this.entry(path), hash(await this.files.read(path))).action !== 'noop') pending++;
     }
     this.conflictCount = (await listConflicts(this.dir)).length;
@@ -405,6 +938,7 @@ export class TeamMirror {
       if (!force && now < this.nextAttempt) return this.status();
       await migrateLegacyState(stateDir(real),this.creds);
       this.manifest = await this.loadManifest();
+      await this.loadAssets();
       this.workspace = { type: this.creds.workspaceType };
       this.signal = signal; this.deadline = Date.now() + (budgetMs ?? this.options.budgetMs ?? 10000);
       this.lastError = null; this.transportOk = true; this.pending = 0; this.pendingTotal = 0; this.pendingProcessed = 0;
@@ -412,6 +946,7 @@ export class TeamMirror {
       const preexistingConflicts = new Set((await listConflicts(this.dir)).map(conflict => conflict.path));
       this.conflictCount = preexistingConflicts.size;
       this.client = new TeamClient(this.creds.serverUrl, this.creds.key);
+      this.assetClient = new AssetClient(this.creds.serverUrl, this.creds.key, this.creds.workspaceId);
       await this.pull();
       this.phase = 'push';
       await this.push();

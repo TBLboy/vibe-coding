@@ -50,7 +50,8 @@ claude --plugin-dir /path/to/plunging-claude
 1. `workbench connect` 绑定工程并同步一次。Key 默认来自 `WORKBENCH_KEY` 环境变量或用户自建的文件；用户明确给出时也可以直接放进本次输入，但不写进仓库、`.vibe/`、日志或回复。
 2. 征得同意后执行 `workbench service-install`，注册并启动后台服务（macOS 为 launchd，Windows 为计划任务）。
 3. 同步冲突由用户决定；远端服务器上的操作只在明确要求时执行。
-4. `workbench disconnect` 停止同步某个工程；`workbench doctor` 用于诊断。
+4. `.vibe/docs/` 中二进制或超过 1 MiB 的文件按附件单独同步：单文件上限 50 MB，保留当前版本与最近 3 个历史版本。附件冲突和文档一样进入冲突列表并保留本地副本；删除留下墓碑，重建或恢复旧版本都作为新版本同步。旧版服务端（schema < 8）只警告一次并保留本地附件。文档与附件使用独立通道和预算，`connect`/`sync` 可传 `assetBudgetMs`（或设置 `VIBE_ASSET_BUDGET_MS`，默认 300000）控制附件预算。
+5. `workbench disconnect` 停止同步某个工程；`workbench doctor` 用于诊断，包括服务端 schema v8 与附件端点。
 
 本插件的状态根默认在 `~/.claude/vibe-worklog/`，与机器上其他宿主插件的状态互不相通，Vibe Task 不能跨宿主续做。同一个工程请只在一个宿主里绑定。
 

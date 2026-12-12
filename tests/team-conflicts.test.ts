@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clearConflict, getConflict, listConflicts, recordConflict } from '../runtime/workbench/conflicts.ts';
+import { hashContent } from '../shared/team-contracts/manifest.ts';
+import { assetRecoveryFile, clearConflict, getConflict, listConflicts, recordAssetConflict, recordConflict, resolveAssetConflict } from '../runtime/workbench/conflicts.ts';
 
 async function state(t: { after(fn: () => Promise<void>): void }) {
   const dir = await mkdtemp(join(tmpdir(), 'conf-'));
@@ -52,4 +53,44 @@ test('deletion conflicts keep null sides; clear removes only that path and leave
   const left = await listConflicts(dir);
   assert.deepEqual(left.map((c) => c.path), ['.vibe/docs/a.md']);
   assert.equal((await readdir(join(dir, 'conflicts'))).some((n) => n.startsWith('.tmp-')), false);
+});
+
+test('asset conflicts store content-addressed binary recovery and keep the earliest local bytes', async (t) => {
+  const dir = await state(t), local = join(dir, 'local.bin'), first = Buffer.from([0, 1, 2, 255]);
+  await writeFile(local, first);
+  const remoteHash = hashContent('remote');
+  const saved = await recordAssetConflict(dir, {
+    path: '.vibe/docs/report.pdf', kind: 'both_modified', localFile: local, localHash: hashContent(first), localSize: first.length,
+    remoteHash, remoteSize: 6, baseVersion: 1, remoteVersion: 2,
+  }, new Date('2026-11-27T00:00:00Z'));
+  assert.equal(saved.fileKind, 'asset');
+  assert.equal(saved.local, null);
+  assert.equal(saved.remote, null);
+  assert.equal(saved.localRecovery, `recoveries/assets/${hashContent(first)}`);
+  assert.deepEqual(await readFile(assetRecoveryFile(dir, saved)!), first);
+  const second = Buffer.from([9, 9]);
+  await writeFile(local, second);
+  const again = await recordAssetConflict(dir, {
+    path: '.vibe/docs/report.pdf', kind: 'both_modified', localFile: local, localHash: hashContent(second), localSize: second.length,
+    remoteHash: hashContent('newer'), remoteSize: 5, baseVersion: 1, remoteVersion: 3,
+  });
+  assert.equal(again.localRecovery, saved.localRecovery);
+  assert.equal(again.localHash, hashContent(first));
+  assert.equal(again.localSize, first.length);
+  assert.equal(again.remoteVersion, 3);
+  assert.equal((await readdir(join(dir, 'recoveries', 'assets'))).length, 1);
+});
+
+test('asset conflict resolutions are limited by conflict kind', () => {
+  const asset = { path: '.vibe/docs/report.pdf', fileKind: 'asset' as const, local: null, remote: null, baseVersion: 1, remoteVersion: 2, createdAt: '' };
+  assert.equal(resolveAssetConflict({ ...asset, kind: 'both_modified' }, 'keep_remote'), 'download_asset');
+  assert.equal(resolveAssetConflict({ ...asset, kind: 'both_modified' }, 'keep_local'), 'upload_recovery');
+  assert.equal(resolveAssetConflict({ ...asset, kind: 'remote_deleted_local_modified' }, 'keep_local'), 'upload_recovery');
+  assert.equal(resolveAssetConflict({ ...asset, kind: 'remote_deleted_local_modified' }, 'accept_delete'), 'delete_local');
+  assert.equal(resolveAssetConflict({ ...asset, kind: 'local_deleted_remote_modified' }, 'keep_remote'), 'download_asset');
+  assert.equal(resolveAssetConflict({ ...asset, kind: 'local_deleted_remote_modified' }, 'keep_local'), 'delete_remote');
+  for (const resolution of ['merged', 'keep_modified', 'accept_delete']) {
+    assert.throws(() => resolveAssetConflict({ ...asset, kind: 'both_modified' }, resolution), /invalid_resolution/);
+  }
+  assert.throws(() => resolveAssetConflict({ ...asset, kind: 'remote_deleted_local_modified', fileKind: 'document' }, 'keep_local'), /invalid_resolution/);
 });

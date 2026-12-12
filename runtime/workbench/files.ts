@@ -1,8 +1,20 @@
-import { lstat, mkdir, readdir, readFile, writeFile, rename, unlink, realpath, open, link } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, writeFile, rename, unlink, realpath, open, link, type FileHandle } from "node:fs/promises";
 import { resolve, sep, dirname } from "node:path";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { Readable } from "node:stream";
 import { validateServerPath } from "../../shared/team-contracts/layout.ts";
 import { hashContent } from "../../shared/team-contracts/manifest.ts";
+import { MAX_ASSET_BYTES, MAX_DOCUMENT_BYTES } from "../../shared/team-contracts/limits.ts";
+
+export interface LocalFileInfo { size: number; mtimeMs: number }
+export interface HashedFile extends LocalFileInfo { hash: string }
+export interface OpenRead { stream: Readable; size: number; mtimeMs: number }
+export interface WriteStreamOptions {
+  expectedHash?: string;
+  expectedSize?: number;
+  maxBytes?: number;
+  signal?: AbortSignal;
+}
 
 export const missing=(error:unknown):boolean=>(error as NodeJS.ErrnoException)?.code==="ENOENT";
 export const artifact=(path:string):boolean=>/(?:\.conflict-|\.tmp-|\.copy(?:\.|$)|[ -]copy(?:[ .(/-]|$)|\(copy(?: \d+)?\)|副本)/iu.test(path);
@@ -29,10 +41,18 @@ export class SafeFiles {
     }
     return target;
   }
-  async read(relative:string, limit = 16*1024*1024):Promise<Buffer|null> {
+  async stat(relative:string):Promise<LocalFileInfo|null> {
     try {
-      const path=await this.path(relative);
-      if((await lstat(path)).size>limit)throw new Error("local file too large");
+      const path=await this.path(relative), info=await lstat(path);
+      if(!info.isFile())throw new Error("not a regular file");
+      return {size:info.size,mtimeMs:info.mtimeMs};
+    }catch(error){if(missing(error))return null;throw error;}
+  }
+  async read(relative:string, limit = MAX_DOCUMENT_BYTES):Promise<Buffer|null> {
+    try {
+      const path=await this.path(relative), info=await lstat(path);
+      if(relative.startsWith(".vibe/docs/")&&info.size>MAX_DOCUMENT_BYTES)throw new Error("asset path requires streaming I/O");
+      if(info.size>limit)throw new Error("local file too large");
       const handle=await open(path,"r");
       try {
         const chunks:Buffer[]=[];let total=0;
@@ -40,6 +60,85 @@ export class SafeFiles {
         return Buffer.concat(chunks,total);
       } finally {await handle.close();}
     }catch(error){if(missing(error))return null;throw error;}
+  }
+  async hash(relative:string, options:{maxBytes?:number;signal?:AbortSignal}={}):Promise<HashedFile|null> {
+    const max=options.maxBytes??MAX_ASSET_BYTES;
+    let handle:FileHandle|undefined;
+    try {
+      const path=await this.path(relative);
+      handle=await open(path,"r");
+    } catch(error){if(missing(error))return null;throw error;}
+    try {
+      const before=await handle.stat();
+      if(!before.isFile())throw new Error("not a regular file");
+      if(before.size>max)throw new Error("local file too large");
+      const digest=createHash("sha256");
+      let total=0;
+      for(;;) {
+        options.signal?.throwIfAborted();
+        const buffer=Buffer.allocUnsafe(64*1024);
+        const {bytesRead}=await handle.read(buffer,0,buffer.length,null);
+        if(!bytesRead)break;
+        total+=bytesRead;
+        if(total>max)throw new Error("local file too large");
+        digest.update(buffer.subarray(0,bytesRead));
+      }
+      const after=await handle.stat();
+      if(after.size!==before.size||after.mtimeMs!==before.mtimeMs||total!==before.size)throw new Error("local_changed");
+      return {hash:digest.digest("hex"),size:before.size,mtimeMs:before.mtimeMs};
+    } finally {await handle.close();}
+  }
+  async openRead(relative:string, options:{maxBytes?:number}={}):Promise<OpenRead|null> {
+    const max=options.maxBytes??MAX_ASSET_BYTES;
+    let handle:FileHandle|undefined;
+    try {
+      handle=await open(await this.path(relative),"r");
+      const info=await handle.stat();
+      if(!info.isFile())throw new Error("not a regular file");
+      if(info.size>max)throw new Error("local file too large");
+      const stream=handle.createReadStream({autoClose:true});
+      return {stream,size:info.size,mtimeMs:info.mtimeMs};
+    } catch(error) {
+      await handle?.close().catch(()=>{});
+      if(missing(error))return null;
+      throw error;
+    }
+  }
+  async writeStream(relative:string,source:AsyncIterable<Uint8Array>,options:WriteStreamOptions={}):Promise<HashedFile> {
+    const max=options.maxBytes??MAX_ASSET_BYTES, target=await this.path(relative,true), tmp=resolve(dirname(target),`.tmp-${randomUUID()}`);
+    let handle=await open(tmp,"wx",0o600), closed=false;
+    try {
+      const digest=createHash("sha256");
+      let total=0;
+      for await (const chunk of source) {
+        options.signal?.throwIfAborted();
+        if(!(chunk instanceof Uint8Array))throw new Error("invalid stream chunk");
+        total+=chunk.byteLength;
+        if(total>max)throw new Error("local file too large");
+        digest.update(chunk);
+        let offset=0;
+        while(offset<chunk.byteLength){const {bytesWritten}=await handle.write(chunk,offset,chunk.byteLength-offset,null);offset+=bytesWritten;}
+      }
+      const hash=digest.digest("hex");
+      if(options.expectedSize!==undefined&&total!==options.expectedSize)throw new Error("size mismatch");
+      if(options.expectedHash!==undefined&&hash!==options.expectedHash)throw new Error("hash mismatch");
+      await handle.sync();
+      await handle.close();
+      closed=true;
+      await this.path(relative);
+      await rename(tmp,target);
+      const info=await lstat(target);
+      return {hash,size:total,mtimeMs:info.mtimeMs};
+    } finally {
+      if(!closed)await handle.close().catch(()=>{});
+      await unlink(tmp).catch(error=>{if(!missing(error))throw error;});
+    }
+  }
+  async copy(from:string,to:string,options:{expectedHash?:string;maxBytes?:number}={}):Promise<HashedFile|null> {
+    const opened=await this.openRead(from,{maxBytes:options.maxBytes});
+    if(opened===null)return null;
+    try {return await this.writeStream(to,opened.stream,{expectedHash:options.expectedHash,expectedSize:opened.size,maxBytes:options.maxBytes});}
+    catch(error){opened.stream.destroy();throw error;}
   }
   async directory(relative:string):Promise<void> {
     // The guarded probe creates/validates only its parent directories, no file.
@@ -53,7 +152,7 @@ export class SafeFiles {
     finally {await unlink(tmp).catch(error=>{if(!missing(error))throw error;});}
   }
   async remove(relative:string,expected?:string):Promise<void> {
-    try{const target=await this.path(relative);if(expected!==undefined){const current=await this.read(relative);if(current===null||hashContent(current)!==expected)throw new Error("local_changed");}await unlink(target);}
+    try{const target=await this.path(relative);if(expected!==undefined){const current=await this.hash(relative);if(current===null||current.hash!==expected)throw new Error("local_changed");}await unlink(target);}
     catch(error){if(!missing(error))throw error;}
   }
   async preserve(relative:string,bytes:Uint8Array):Promise<string> {

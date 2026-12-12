@@ -152,7 +152,13 @@ export async function boundStateDir(realRoot) {
 }
 /** Serialize state-changing operations; recover confirmed dead owners. */
 export async function withStateLock(dir, work) {
-    const file = join(dir, 'operation.lock');
+    return withOperationLock(join(dir, 'operation.lock'), work);
+}
+/** Serialize asset passes without holding the project state lock across network transfers. */
+export async function withAssetStateLock(dir, work) {
+    return withOperationLock(join(dir, 'asset-operation.lock'), work);
+}
+async function withOperationLock(file, work) {
     const owner = await acquireOwnerLock(file);
     if (!owner)
         throw new Error('sync busy');

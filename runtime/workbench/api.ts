@@ -10,7 +10,7 @@ import { beginDisconnect, clearDisconnect, endDisconnect, resolveProjectRoot } f
 import { ensureClientId, loadRegistry, registerWorkspace, unregisterWorkspace } from "./registry.ts";
 import { inspectSyncService, installSyncService, uninstallSyncService } from "./service.ts";
 import { readSyncdState, stopSyncd, syncdProcessAlive } from "./syncd.ts";
-import { readDaemonState, readLastResult, writeLastResult, type SyncSummary } from "./status.ts";
+import { normalizeAssetSummary, readDaemonState, readLastResult, writeLastResult, type SyncSummary } from "./status.ts";
 
 const RESOLUTIONS = ["keep_remote", "keep_local", "merged", "accept_delete", "keep_modified"] as const;
 type Resolution = (typeof RESOLUTIONS)[number];
@@ -18,11 +18,13 @@ type Resolution = (typeof RESOLUTIONS)[number];
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 const DEFAULT_CONNECT_BUDGET_MS = 120_000;
 const DEFAULT_SYNC_BUDGET_MS = 120_000;
+const DEFAULT_ASSET_BUDGET_MS = 300_000;
 const DEFAULT_RESOLVE_BUDGET_MS = 60_000;
 const BUDGET_ENV = {
   connect: "VIBE_WORKBENCH_CONNECT_BUDGET_MS",
   sync: "VIBE_WORKBENCH_SYNC_BUDGET_MS",
   resolve: "VIBE_WORKBENCH_RESOLVE_BUDGET_MS",
+  asset: "VIBE_ASSET_BUDGET_MS",
 } as const;
 
 function positiveBudget(value: unknown, label: string): number {
@@ -36,6 +38,11 @@ function positiveBudget(value: unknown, label: string): number {
 function operationBudget(input: Record<string, unknown>, operation: keyof typeof BUDGET_ENV, fallback: number): number {
   const configured = input.budgetMs ?? process.env[BUDGET_ENV[operation]];
   return configured === undefined || configured === "" ? fallback : positiveBudget(configured, "budgetMs");
+}
+
+function assetBudget(input: Record<string, unknown>, fallback = DEFAULT_ASSET_BUDGET_MS): number {
+  const configured = input.assetBudgetMs ?? process.env[BUDGET_ENV.asset];
+  return configured === undefined || configured === "" ? fallback : positiveBudget(configured, "assetBudgetMs");
 }
 
 async function canonicalRoot(value: unknown): Promise<string> {
@@ -65,7 +72,37 @@ function asSummary(value: Awaited<ReturnType<TeamMirror["sync"]>>): SyncSummary 
     conflicts: value.conflicts,
     halted: value.halted,
     phase: value.phase,
+    assets: normalizeAssetSummary(value.assets),
+    assetMode: value.assetMode,
+    assetCursor: value.assetCursor,
+    assetHeadSeq: value.assetHeadSeq,
   };
+}
+
+/** Combine one document pass with the independent asset pass into the single summary the CLI reports. */
+function mergeAssetSummary(document: SyncSummary, asset: SyncSummary): SyncSummary {
+  const unsupported = asset.lastError === "asset_unsupported" || asset.assetMode === "unsupported";
+  return {
+    ...document,
+    ok: document.ok && (asset.ok || unsupported),
+    needsAttention: document.needsAttention || (!unsupported && asset.needsAttention),
+    warnings: [...new Set([...document.warnings, ...asset.warnings])].slice(-50),
+    assets: normalizeAssetSummary(asset.assets),
+    assetMode: unsupported ? "unsupported" : asset.assetMode,
+    assetCursor: asset.assetCursor,
+    assetHeadSeq: asset.assetHeadSeq,
+  };
+}
+
+async function syncDocumentAndAssets(root: string, clientId: string, force: boolean, documentBudgetMs: number, budgetMs: number): Promise<SyncSummary> {
+  const document = asSummary(await new TeamMirror(root, { budgetMs: documentBudgetMs, clientId }).sync(force, undefined, documentBudgetMs));
+  let asset: SyncSummary;
+  try {
+    asset = asSummary(await new TeamMirror(root, { budgetMs, clientId }).syncAssets(undefined, budgetMs));
+  } catch (error) {
+    asset = { ...document, ok: false, lastError: errorMessage(error), assets: normalizeAssetSummary(null), assetCursor: 0, assetHeadSeq: 0 };
+  }
+  return mergeAssetSummary(document, asset);
 }
 
 async function mapResult(root: string, trigger: string, result: Awaited<ReturnType<TeamMirror["sync"]>>): Promise<SyncSummary> {
@@ -143,11 +180,15 @@ async function statusOperation(workspaceRoot: unknown) {
     workspaceId: binding.workspaceId,
     workspaceType: binding.workspaceType,
     serverUrl: binding.serverUrl,
-    syncMode: wsSyncd?.syncMode ?? daemon?.syncMode ?? "sse",
-    sseState: wsSyncd?.sseState ?? daemon?.sseState ?? "idle",
-    fallback: wsSyncd?.fallback ?? daemon?.fallback ?? null,
     busy,
     ...(inspected ?? {}),
+    syncMode: wsSyncd?.syncMode ?? daemon?.syncMode ?? "sse",
+    assetMode: wsSyncd?.assetMode ?? daemon?.assetMode ?? (inspected?.assetMode ?? "sse"),
+    assetCursor: wsSyncd?.assetCursor ?? daemon?.assetCursor ?? inspected?.assetCursor ?? 0,
+    assetHeadSeq: wsSyncd?.assetHeadSeq ?? daemon?.assetHeadSeq ?? inspected?.assetHeadSeq ?? 0,
+    assets: wsSyncd?.assets ?? daemon?.assets ?? inspected?.assets ?? { pending: 0, pulled: 0, pushed: 0, skipped: 0, conflicts: 0, bytes: 0 },
+    sseState: wsSyncd?.sseState ?? daemon?.sseState ?? "idle",
+    fallback: wsSyncd?.fallback ?? daemon?.fallback ?? null,
     lastResult: last,
     conflictList: conflicts,
     daemon,
@@ -182,8 +223,8 @@ async function connectOperation(input: Record<string, unknown>) {
   if (result.status === "bound_to_other") return result;
   const clientId = await ensureClientId();
   const budgetMs = operationBudget(input, "connect", DEFAULT_CONNECT_BUDGET_MS);
-  const mirror = new TeamMirror(root, { budgetMs, clientId });
-  const sync = await mapResult(root, "connect", await mirror.sync(true, undefined, budgetMs));
+  const merged = await syncDocumentAndAssets(root, clientId, true, budgetMs, assetBudget(input));
+  const sync = await mapResult(root, "connect", merged);
   await clearDisconnect(root);
   const binding = await loadBinding(root);
   if (binding) await registerWorkspace(root, binding);
@@ -196,10 +237,10 @@ async function syncOperation(input: Record<string, unknown>) {
   if (!binding) throw new VibeCliError("NOT_BOUND", "This project is not bound to a Workbench workspace", 3);
   const clientId = await ensureClientId();
   const budgetMs = operationBudget(input, "sync", DEFAULT_SYNC_BUDGET_MS);
-  const result = await new TeamMirror(root, { budgetMs, clientId }).sync(true, undefined, budgetMs);
+  const merged = await syncDocumentAndAssets(root, clientId, true, budgetMs, assetBudget(input));
   // Registering lets the sync service pick the project up; it never starts or replaces the service.
   try { await registerWorkspace(root, binding); } catch { /* manual sync result remains authoritative */ }
-  return { root, sync: await mapResult(root, "manual", result) };
+  return { root, sync: await mapResult(root, "manual", merged) };
 }
 
 async function conflictsOperation(input: Record<string, unknown>) {
@@ -267,6 +308,25 @@ interface DoctorCheck {
   status: "pass" | "warn" | "fail";
   detail: string;
   remediation?: string;
+}
+
+async function probeJsonEndpoint(url: string, headers: Record<string, string>, timeoutMs = 4_000): Promise<{ ok: boolean; status: number; body: unknown; error?: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { method: "GET", headers: { ...headers, accept: "application/json" }, redirect: "error", signal: controller.signal });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: false, status: res.status, body: null };
+    }
+    const text = await res.text();
+    try { return { ok: true, status: res.status, body: JSON.parse(text) }; }
+    catch { return { ok: true, status: res.status, body: null, error: "invalid_json" }; }
+  } catch (error) {
+    return { ok: false, status: 0, body: null, error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function probeEndpoint(url: string, headers: Record<string, string>, timeoutMs = 4_000): Promise<{ ok: boolean; status: number; headers: Headers; error?: string }> {
@@ -396,8 +456,8 @@ async function doctorOperation(input: Record<string, unknown>) {
       }
     } catch { /* ignore */ }
 
-    // Check HTTP healthz
-    const health = await probeEndpoint(`${binding.serverUrl}/api/healthz`, {});
+    // Check HTTP healthz, including the schema generation that gates asset support.
+    const health = await probeJsonEndpoint(`${binding.serverUrl}/api/healthz`, {});
     if (!health.ok) {
       checks.push({
         name: `http:${binding.serverUrl}`,
@@ -408,6 +468,19 @@ async function doctorOperation(input: Record<string, unknown>) {
       continue;
     }
     checks.push({ name: `http:${binding.serverUrl}`, status: "pass", detail: `HTTP reachable (status ${health.status})` });
+    const schemaVersion = health.body && typeof health.body === "object" && typeof (health.body as Record<string, unknown>).schemaVersion === "number"
+      ? (health.body as Record<string, unknown>).schemaVersion as number
+      : null;
+    if (schemaVersion !== null && schemaVersion >= 8) {
+      checks.push({ name: `schema:${binding.serverUrl}`, status: "pass", detail: `schema v${schemaVersion} supports assets` });
+    } else {
+      checks.push({
+        name: `schema:${binding.serverUrl}`,
+        status: "warn",
+        detail: schemaVersion === null ? "healthz did not report schemaVersion; asset support unknown" : `schema v${schemaVersion} predates asset support (requires v8)`,
+        remediation: "Upgrade Workbench server to v8 to sync binary/large .vibe/docs files.",
+      });
+    }
 
     // Check SSE endpoint & proxy buffering header
     try {
@@ -453,6 +526,29 @@ async function doctorOperation(input: Record<string, unknown>) {
         status: "fail",
         detail: `Credentials unreadable: ${errorMessage(error)}`,
       });
+    }
+
+    // A single missing asset is normal; only the feed route's own status is a capability signal.
+    try {
+      const creds = await loadCredentials(root);
+      const assetProbe = await probeJsonEndpoint(
+        `${creds.serverUrl}/api/workspaces/${encodeURIComponent(creds.workspaceId)}/asset-changes?since=0&limit=1`,
+        { authorization: `Bearer ${creds.key}` },
+      );
+      if (assetProbe.status === 404 || assetProbe.status === 405 || assetProbe.status === 501) {
+        checks.push({
+          name: `assets:${binding.workspaceId}`,
+          status: "warn",
+          detail: `Asset feed unavailable (http_${assetProbe.status}); binary/large files stay local`,
+          remediation: "Upgrade Workbench server and clients to schema v8.",
+        });
+      } else if (!assetProbe.ok) {
+        checks.push({ name: `assets:${binding.workspaceId}`, status: "fail", detail: `Asset feed probe failed (${assetProbe.error ?? `http_${assetProbe.status}`})` });
+      } else {
+        checks.push({ name: `assets:${binding.workspaceId}`, status: "pass", detail: "Asset feed reachable" });
+      }
+    } catch (error) {
+      checks.push({ name: `assets:${binding.workspaceId}`, status: "fail", detail: `Credentials unreadable: ${errorMessage(error)}` });
     }
   }
 

@@ -22,7 +22,9 @@ const SERVER = process.env.VIBE_WORKBENCH_SERVER
     ?? resolve(repoRoot, "..", "vibe-coding-workbench", "server", "main.ts");
 const ADMIN = "e".repeat(40);
 
-test("Claude Code CLI and sync service converge through a real Workbench: sync, conflict, delete", { skip: existsSync(SERVER) ? false : "no Workbench server checkout found next to the plugin; set VIBE_WORKBENCH_SERVER to its directory to run this test", timeout: 150000 }, async (t) => {
+const REQUIRE_E2E = process.env.VIBE_REQUIRE_E2E === "1";
+test("Claude Code CLI and sync service converge through a real Workbench: sync, asset lifecycle, conflict, delete", { skip: existsSync(SERVER) || REQUIRE_E2E ? false : "no Workbench server checkout found next to the plugin; set VIBE_WORKBENCH_SERVER to its directory to run this test", timeout: 180000 }, async (t) => {
+  if (!existsSync(SERVER)) assert.fail("VIBE_REQUIRE_E2E=1 but no Workbench server checkout was found; set VIBE_WORKBENCH_SERVER");
   const base = await mkdtemp(join(tmpdir(), "wb-e2e-"));
   const home = join(base, "state-home");
   await mkdir(home, { recursive: true });
@@ -97,6 +99,50 @@ test("Claude Code CLI and sync service converge through a real Workbench: sync, 
   const am = new TeamMirror(a, { budgetMs: 20_000 }), bm = new TeamMirror(b, { budgetMs: 20_000 });
   assert.equal((await am.sync(true)).ok, true);
   assert.equal((await bm.sync(true)).ok, true);
+  await mkdir(join(a, ".vibe", "docs"), { recursive: true });
+
+  // Asset lifecycle: first sync, both sides modified, keep_local, delete, revival, and restore.
+  const pdf1 = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0xff, 0x00, 0x81]);
+  const pdf2 = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x32, 0xfe, 0x10, 0x82]);
+  const pdf3 = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x33, 0xfd, 0x20, 0x83]);
+  const pdf4 = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x34, 0xfc, 0x30, 0x84]);
+  await writeFile(join(a, ".vibe", "docs", "report.pdf"), pdf1);
+  assert.equal((await am.syncAssets(undefined, 20_000)).ok, true);
+  const received = await bm.syncAssets(undefined, 20_000);
+  assert.equal(received.ok, true, String(received.lastError));
+  assert.deepEqual(await readFile(join(b, ".vibe", "docs", "report.pdf")), pdf1);
+
+  await writeFile(join(a, ".vibe", "docs", "report.pdf"), pdf2);
+  const secondA = await am.syncAssets(undefined, 20_000);
+  assert.equal(secondA.ok, true, `${secondA.lastError} ${secondA.warnings.join(';')}`);
+  await writeFile(join(b, ".vibe", "docs", "report.pdf"), pdf3);
+  const assetConflict = await bm.syncAssets(undefined, 20_000);
+  assert.equal(assetConflict.ok, false);
+  assert.equal(assetConflict.transportOk, true, `${assetConflict.lastError} phase=${assetConflict.phase} pending=${assetConflict.pending}`);
+  const assetConflicts = (await listConflicts(await boundStateDir(await realpath(b)))).filter(item => item.fileKind === "asset");
+  assert.equal(assetConflicts.length, 1);
+  assert.equal(assetConflicts[0].kind, "both_modified");
+  assert.equal(assetConflicts[0].localHash !== null, true);
+  assert.equal((await bm.resolveConflict(".vibe/docs/report.pdf", "keep_local", undefined)).status, "resolved");
+  assert.equal((await bm.syncAssets(undefined, 20_000)).ok, true);
+  assert.equal((await am.syncAssets(undefined, 20_000)).ok, true);
+  assert.deepEqual(await readFile(join(a, ".vibe", "docs", "report.pdf")), pdf3);
+
+  await am.restoreAsset(".vibe/docs/report.pdf", 1, undefined, 20_000);
+  assert.equal((await bm.syncAssets(undefined, 20_000)).ok, true);
+  assert.deepEqual(await readFile(join(b, ".vibe", "docs", "report.pdf")), pdf1);
+
+  await rm(join(a, ".vibe", "docs", "report.pdf"));
+  assert.equal((await am.syncAssets(undefined, 20_000)).ok, true);
+  assert.equal((await bm.syncAssets(undefined, 20_000)).ok, true);
+  await assert.rejects(() => readFile(join(b, ".vibe", "docs", "report.pdf")));
+  await writeFile(join(a, ".vibe", "docs", "report.pdf"), pdf4);
+  const revivedA = await am.syncAssets(undefined, 20_000);
+  assert.equal(revivedA.ok, true, `${revivedA.lastError} ${revivedA.warnings.join(';')} phase=${revivedA.phase}`);
+  const revivedB = await bm.syncAssets(undefined, 20_000);
+  assert.equal(revivedB.ok, true, `${revivedB.lastError} ${revivedB.warnings.join(';')} phase=${revivedB.phase}`);
+  assert.deepEqual(await readFile(join(b, ".vibe", "docs", "report.pdf")), pdf4);
+
   await mkdir(join(a, ".vibe", "docs"), { recursive: true });
   await writeFile(join(a, ".vibe", "docs", "shared.md"), "from A\n");
   assert.equal((await am.sync(true)).ok, true);

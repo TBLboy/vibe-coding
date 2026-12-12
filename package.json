@@ -10,7 +10,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "npm run test:core && npm run test:plugin",
-    "test:core": "node --experimental-strip-types --import ./tests/canonical-tmp.mjs --test tests/artifact-evidence.test.ts tests/memory-policy.test.ts tests/memory-root.test.ts tests/task-machine.test.ts tests/task-policy.test.ts tests/task-record.test.ts tests/team-conflicts.test.ts tests/team-device-state.test.ts tests/team-mirror.test.ts tests/team-scan.test.ts tests/team-sync-plan.test.ts tests/workbench-e2e.test.ts shared/team-contracts/*.test.ts",
+    "test:core": "node --experimental-strip-types --import ./tests/canonical-tmp.mjs --test tests/artifact-evidence.test.ts tests/asset-compat.test.ts tests/memory-policy.test.ts tests/memory-root.test.ts tests/task-machine.test.ts tests/task-policy.test.ts tests/task-record.test.ts tests/team-assets-io.test.ts tests/team-assets-plan.test.ts tests/team-conflicts.test.ts tests/team-device-state.test.ts tests/team-mirror.test.ts tests/team-scan.test.ts tests/team-sync-plan.test.ts tests/workbench-e2e.test.ts shared/team-contracts/*.test.ts",
     "test:plugin": "node --experimental-strip-types --import ./tests/canonical-tmp.mjs --test tests/plugin-*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.plugin.json",
     "typecheck:core": "tsc --noEmit -p tsconfig.core.json",

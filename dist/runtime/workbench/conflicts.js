@@ -1,9 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, rm, writeFile, link } from 'node:fs/promises';
-import { join } from 'node:path';
+import { chmod, copyFile, link, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
 const idOf = (path) => createHash('sha256').update(path).digest('hex').slice(0, 16);
 const dirOf = (state) => join(state, 'conflicts');
 const missing = (error) => error?.code === 'ENOENT';
+async function writeConflict(state, conflict) {
+    const dir = dirOf(state), tmp = join(dir, '.tmp-' + randomUUID());
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    try {
+        await writeFile(tmp, JSON.stringify(conflict), { flag: 'wx', mode: 0o600, flush: true });
+        await rename(tmp, join(dir, idOf(conflict.path) + '.json'));
+    }
+    finally {
+        await rm(tmp, { force: true });
+    }
+}
 export async function getConflict(state, path) {
     try {
         return JSON.parse(await readFile(join(dirOf(state), idOf(path) + '.json'), 'utf8'));
@@ -22,17 +33,115 @@ export async function recordConflict(state, input, now = new Date()) {
     const next = existing
         ? { ...existing, remote: input.remote, remoteVersion: input.remoteVersion }
         : { ...input, createdAt: now.toISOString() };
-    const dir = dirOf(state);
+    await writeConflict(state, next);
+    return next;
+}
+/** Binary recovery is content-addressed and immutable; the JSON record only references it. */
+async function preserveAssetRecovery(state, file, hash, size) {
+    const dir = join(state, 'recoveries', 'assets'), target = join(dir, hash), relative = `recoveries/assets/${hash}`, tmp = join(dir, '.tmp-' + randomUUID());
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    const tmp = join(dir, '.tmp-' + randomUUID());
     try {
-        await writeFile(tmp, JSON.stringify(next), { flag: 'wx', mode: 0o600, flush: true });
-        await rename(tmp, join(dir, idOf(input.path) + '.json'));
+        try {
+            const info = await lstat(target);
+            if (!info.isFile() || info.size !== size)
+                throw new Error('recovery collision');
+            return relative;
+        }
+        catch (error) {
+            if (!missing(error))
+                throw error;
+        }
+        await copyFile(file, tmp);
+        await chmod(tmp, 0o600);
+        if ((await lstat(tmp)).size !== size)
+            throw new Error('local_changed');
+        try {
+            await link(tmp, target);
+        }
+        catch (error) {
+            if (error.code !== 'EEXIST')
+                throw error;
+            const info = await lstat(target);
+            if (!info.isFile() || info.size !== size)
+                throw new Error('recovery collision');
+        }
+        return relative;
     }
     finally {
         await rm(tmp, { force: true });
     }
+}
+/** One conflict per path: keep the earliest local bytes, refresh the remote side. */
+export async function recordAssetConflict(state, input, now = new Date()) {
+    const existing = await getConflict(state, input.path);
+    if (existing) {
+        const next = {
+            ...existing,
+            kind: input.kind,
+            fileKind: 'asset',
+            local: null,
+            remote: null,
+            localHash: existing.fileKind === 'asset' ? existing.localHash ?? null : input.localHash,
+            localSize: existing.fileKind === 'asset' ? existing.localSize ?? null : input.localSize,
+            remoteHash: input.remoteHash,
+            remoteSize: input.remoteSize,
+            remoteVersion: input.remoteVersion,
+        };
+        await writeConflict(state, next);
+        return next;
+    }
+    const localRecovery = input.localFile === null || input.localHash === null || input.localSize === null
+        ? null
+        : await preserveAssetRecovery(state, input.localFile, input.localHash, input.localSize);
+    const next = {
+        path: input.path,
+        kind: input.kind,
+        fileKind: 'asset',
+        local: null,
+        remote: null,
+        localRecovery,
+        remoteRecovery: null,
+        localHash: input.localHash,
+        localSize: input.localSize,
+        remoteHash: input.remoteHash,
+        remoteSize: input.remoteSize,
+        baseVersion: input.baseVersion,
+        remoteVersion: input.remoteVersion,
+        createdAt: now.toISOString(),
+    };
+    await writeConflict(state, next);
     return next;
+}
+export function assetRecoveryFile(state, conflict) {
+    if (!conflict.localRecovery)
+        return null;
+    const root = resolve(state), file = resolve(root, conflict.localRecovery);
+    if (!file.startsWith(root + sep))
+        throw new Error('invalid recovery path');
+    return file;
+}
+export function resolveAssetConflict(conflict, resolution) {
+    if (conflict.fileKind !== 'asset')
+        throw new Error('invalid_resolution');
+    if (conflict.kind === 'both_modified') {
+        if (resolution === 'keep_remote')
+            return 'download_asset';
+        if (resolution === 'keep_local')
+            return 'upload_recovery';
+    }
+    else if (conflict.kind === 'remote_deleted_local_modified') {
+        if (resolution === 'keep_local')
+            return 'upload_recovery';
+        if (resolution === 'accept_delete')
+            return 'delete_local';
+    }
+    else {
+        if (resolution === 'keep_remote')
+            return 'download_asset';
+        if (resolution === 'keep_local')
+            return 'delete_remote';
+    }
+    throw new Error('invalid_resolution');
 }
 export async function listConflicts(state) {
     let names;

@@ -34,7 +34,7 @@ async function fixture(t: test.TestContext): Promise<{ base: string; project: st
 }
 
 function summary(cursor: number, at = Date.now()): SyncSummary {
-  return { ok: true, transportOk: true, needsAttention: false, cursor, warnings: [], lastError: null, lastSyncAt: at, pending: 0, pendingTotal: 0, pendingProcessed: 0, pulled: 0, pushed: 0, skipped: 0, conflicts: 0, halted: null, phase: "complete" };
+  return { ok: true, transportOk: true, needsAttention: false, cursor, warnings: [], lastError: null, lastSyncAt: at, pending: 0, pendingTotal: 0, pendingProcessed: 0, pulled: 0, pushed: 0, skipped: 0, conflicts: 0, halted: null, phase: "complete", assets: { pending: 0, pulled: 0, pushed: 0, skipped: 0, conflicts: 0, bytes: 0 }, assetMode: "sse", assetCursor: 0, assetHeadSeq: 0 };
 }
 
 function fakeWatcher(): FSWatcher {
@@ -87,6 +87,10 @@ test("per-project daemon state is read only for this exact root and carries the 
   const read = await readDaemonState(f.project, f.env);
   assert.equal(read?.version, "0.1.0");
   assert.equal(read?.buildHash, "0123456789abcdef");
+  assert.deepEqual(read?.assets, { pending: 0, pulled: 0, pushed: 0, skipped: 0, conflicts: 0, bytes: 0 }, "old daemon state gains asset defaults");
+  assert.equal(read?.assetMode, "sse");
+  assert.equal(read?.assetCursor, 0);
+  assert.equal(read?.assetHeadSeq, 0);
   assert.equal("manager" in (read ?? {}), false);
   assert.equal("workerFingerprint" in (read ?? {}), false);
   assert.equal(await readDaemonState(f.project, { VIBE_STATE_HOME: join(f.base, "other-state-home") }), null, "state belongs to one device state root");
@@ -115,6 +119,7 @@ test("startup sync-busy is retried in-process with bounded backoff", async (t) =
         if (calls <= 2) return { ...summary(calls), ok: false, lastError: "sync busy" };
         return summary(calls);
       },
+      async syncAssets() { return summary(0); },
     }),
   });
   assert.equal(calls, 3, "two busy collisions must be retried before the round gives up");
@@ -162,12 +167,98 @@ test("budget exhaustion resumes on the next tick instead of waiting for the peri
         }
         return summary(2);
       },
+      async syncAssets() { return summary(0); },
     }),
   });
   assert.equal(calls, 2);
   const last = await readLastResult(f.project, f.env);
   assert.equal(last?.ok, true);
   assert.equal(last?.trigger, "retry");
+});
+
+test("asset passes run beside document rounds, keep the heartbeat alive, and abort at shutdown", async (t) => {
+  const f = await fixture(t);
+  let clock = 0;
+  let documentCalls = 0;
+  let assetCalls = 0;
+  let aborted = false;
+  let abortClock = -1;
+  await runSyncd({
+    env: f.env,
+    now: () => clock,
+    sleep: async () => { clock += 1_000; },
+    tickMs: 1,
+    pollIntervalMs: 0,
+    reconcileIntervalMs: 0,
+    maxTicks: 20,
+    enableWatchers: false,
+    enableSse: false,
+    createMirror: () => ({
+      async sync() {
+        documentCalls++;
+        return summary(documentCalls);
+      },
+      async syncAssets(signal) {
+        assetCalls++;
+        return new Promise((resolve) => {
+          const finish = () => {
+            aborted = true;
+            abortClock = clock;
+            resolve(summary(0));
+          };
+          if (signal?.aborted) finish();
+          else signal?.addEventListener("abort", finish, { once: true });
+        });
+      },
+    }),
+  });
+  assert.equal(assetCalls, 1, "one asset pass runs while the document rounds continue");
+  assert.equal(documentCalls, 1, "the document pass is not repeated by the asset task");
+  assert.equal(aborted, true, "shutdown aborts the in-flight asset pass instead of waiting for it");
+  assert.equal(abortClock >= 15_000, true, "the service kept ticking for the full test window");
+  const state = await readDaemonState(await realpath(f.project), f.env);
+  assert.equal((state?.heartbeatAt ?? 0) >= 15_000, true, "the 15 s heartbeat is published while assets are transferring");
+  assert.equal(state?.assets?.pending, 0, "the daemon state carries the asset summary");
+});
+
+test("asset results reach the daemon state without overwriting document counters", async (t) => {
+  const f = await fixture(t);
+  let clock = 0;
+  await runSyncd({
+    env: f.env,
+    now: () => clock,
+    sleep: async () => { clock += 1_000; },
+    tickMs: 1,
+    pollIntervalMs: 0,
+    reconcileIntervalMs: 0,
+    maxTicks: 2,
+    enableWatchers: false,
+    enableSse: false,
+    createMirror: () => ({
+      async sync() {
+        return { ...summary(3), pending: 4, pulled: 2, conflicts: 1 };
+      },
+      async syncAssets() {
+        return {
+          ...summary(0),
+          ok: false,
+          needsAttention: true,
+          assetMode: "unsupported" as const,
+          assetCursor: 7,
+          assetHeadSeq: 9,
+          assets: { pending: 1, pulled: 2, pushed: 3, skipped: 4, conflicts: 5, bytes: 6_000 },
+        };
+      },
+    }),
+  });
+  const state = await readDaemonState(await realpath(f.project), f.env);
+  assert.equal(state?.cursor, 3, "document cursor remains the document feed's");
+  assert.equal(state?.pending, 4);
+  assert.equal(state?.conflicts, 1);
+  assert.deepEqual(state?.assets, { pending: 1, pulled: 2, pushed: 3, skipped: 4, conflicts: 5, bytes: 6_000 });
+  assert.equal(state?.assetCursor, 7);
+  assert.equal(state?.assetHeadSeq, 9);
+  assert.equal(state?.assetMode, "unsupported");
 });
 
 test("watcher remounts failed or late-created watch roots", async (t) => {

@@ -8,8 +8,9 @@ export type SseStatus =
   | "closed";
 
 export type SseEvent =
-  | { type: "ready"; workspaceId: string; headSeq: number; since: number; resetRequired: boolean }
+  | { type: "ready"; workspaceId: string; headSeq: number; assetHeadSeq: number; since: number; resetRequired: boolean }
   | { type: "change"; seq: number; path: string; op: "upsert" | "delete"; version: number; originClientId?: string }
+  | { type: "asset_change"; seq: number; path: string; op: "upsert" | "delete"; version: number; hash?: string; size?: number; mediaType?: string; originClientId?: string }
   | { type: "archived"; workspaceId: string };
 
 export interface WorkspaceSseOptions {
@@ -198,6 +199,7 @@ export class WorkspaceSseClient {
           type: "ready",
           workspaceId: String(payload.workspaceId ?? this.options.workspaceId),
           headSeq,
+          assetHeadSeq: typeof payload.assetHeadSeq === "number" ? payload.assetHeadSeq : 0,
           since,
           resetRequired: payload.resetRequired === true,
         });
@@ -210,6 +212,20 @@ export class WorkspaceSseClient {
           path: payload.path,
           op,
           version: payload.version,
+          ...(typeof payload.originClientId === "string" ? { originClientId: payload.originClientId } : {}),
+        });
+      } else if (parsed.event === "asset_change") {
+        if (typeof payload.seq !== "number" || typeof payload.path !== "string" || typeof payload.version !== "number") return;
+        const op = payload.op === "delete" ? "delete" : "upsert";
+        this.options.onEvent({
+          type: "asset_change",
+          seq: payload.seq,
+          path: payload.path,
+          op,
+          version: payload.version,
+          ...(typeof payload.hash === "string" ? { hash: payload.hash } : {}),
+          ...(typeof payload.size === "number" ? { size: payload.size } : {}),
+          ...(typeof payload.mediaType === "string" ? { mediaType: payload.mediaType } : {}),
           ...(typeof payload.originClientId === "string" ? { originClientId: payload.originClientId } : {}),
         });
       } else if (parsed.event === "archived") {

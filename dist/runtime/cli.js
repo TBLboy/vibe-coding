@@ -35,8 +35,8 @@ export function cliHelp() {
         "  task get               {workspaceRoot, taskId}                          Read a Vibe Task and its ownership",
         "  task transition        {workspaceRoot, taskId, expectedTaskDigest, ...}  Move a Vibe Task through its state machine",
         "  task apply-review      {workspaceRoot, taskId, expectedTaskDigest, reviewerAgentId, reviewedTaskDigest, reviewedEvidenceDigest, review}",
-        "  workbench connect      {workspaceRoot, serverUrl?, key?, budgetMs?}     Bind this project to a Workbench workspace and sync once",
-        "  workbench sync         {workspaceRoot, budgetMs?}                       Sync now",
+        "  workbench connect      {workspaceRoot, serverUrl?, key?, budgetMs?, assetBudgetMs?}  Bind this project and sync documents + assets once",
+        "  workbench sync         {workspaceRoot, budgetMs?, assetBudgetMs?}       Sync documents and assets now",
         "  workbench conflicts    {workspaceRoot}                                  List unresolved conflicts",
         "  workbench resolve      {workspaceRoot, path, resolution, content?}      Resolve one conflict",
         "  workbench resolve-batch{workspaceRoot, conflicts[]}                     Resolve several conflicts",
@@ -62,7 +62,8 @@ export function cliHelp() {
         "  VIBE_WORKBENCH_SYNC_INTERVAL_MS              Polling interval of the sync service in ms (default 10000)",
         "  VIBE_WORKBENCH_RECONCILE_INTERVAL_MS         Full reconciliation interval in ms (default 300000)",
         "  VIBE_WORKBENCH_DEBOUNCE_MS                   Local change debounce in ms (default 2000)",
-        "  VIBE_WORKBENCH_DAEMON_BUDGET_MS              Sync budget of the sync service in ms (default 30000)",
+        "  VIBE_WORKBENCH_DAEMON_BUDGET_MS              Document sync budget of the sync service in ms (default 30000)",
+        "  VIBE_ASSET_BUDGET_MS                         Asset pass budget for CLI and sync service in ms (default 300000)",
     ].join("\n");
 }
 function parseArgs(argv) {

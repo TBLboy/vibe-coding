@@ -120,7 +120,13 @@ export async function boundStateDir(realRoot:string):Promise<string>{
 }
 /** Serialize state-changing operations; recover confirmed dead owners. */
 export async function withStateLock<T>(dir:string,work:()=>Promise<T>):Promise<T>{
-  const file=join(dir,'operation.lock');
+  return withOperationLock(join(dir,'operation.lock'),work);
+}
+/** Serialize asset passes without holding the project state lock across network transfers. */
+export async function withAssetStateLock<T>(dir:string,work:()=>Promise<T>):Promise<T>{
+  return withOperationLock(join(dir,'asset-operation.lock'),work);
+}
+async function withOperationLock<T>(file:string,work:()=>Promise<T>):Promise<T>{
   const owner=await acquireOwnerLock(file);
   if(!owner)throw new Error('sync busy');
   try{return await work();}finally{await releaseOwnerLock(file,owner.token);}

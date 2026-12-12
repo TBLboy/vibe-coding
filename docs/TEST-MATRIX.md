@@ -31,10 +31,13 @@
 | Vibe Task 的状态机、证据规则、策略、记录校验、回执归属 | `task-machine`、`task-policy`、`task-record`、`artifact-evidence`、`memory-policy`、`plugin-task`、`plugin-boundaries`、`plugin-release-regressions` |
 | 与 Workbench 服务端的共享契约未被修改 | `shared/team-contracts/*.test.ts`（含 SHA256SUMS 漂移守卫） |
 | 同步引擎：扫描、清单、变更流、冲突、同步计划、镜像、端到端 | `team-scan`、`team-mirror`、`team-conflicts`、`team-sync-plan`、`workbench-e2e` |
+| `.vibe/docs/` 附件：分类、设备私有清单、流式读写、未同步计划、独立同步通道与预算、双向 kind 切换、二进制冲突与恢复、删除/复活/恢复 | `team-assets-io`、`team-assets-plan`、`team-mirror`、`workbench-e2e` |
+| 兼容：修改前客户端快照对 v8 服务端仍可用；新客户端连 schema<8 服务端只警告一次且保留本地；单附件 404 不触发能力降级；文档与附件路径冲突返回 409 | `asset-compat` |
 
 ## 没有自动化测试的部分
 
 - 在真实 Claude Code 会话里的模型行为：阶段黏性、授权判断、成果位置（设计文档 §12 的行为评测）。
+- 修改前客户端以真实宿主安装形态连接 v8 服务端；`asset-compat` 使用冻结源码快照，不是旧宿主进程。
 - 上下文压缩后的 hook 行为、桌面 App 里启动提示行的显示方式。
 - Windows 上的安装、计划任务、路径和编码。
 - 系统服务的真实安装与卸载（测试使用临时目录和模拟的系统命令）。

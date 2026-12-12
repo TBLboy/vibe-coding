@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import http from "node:http";
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, readdir, rm, writeFile } from "node:fs/promises";
@@ -428,7 +429,10 @@ test("disconnect unregisters the project from the running sync service and leave
     maxTicks: 40,
     enableWatchers: false,
     enableSse: false,
-    createMirror: () => ({ async sync() { syncs++; return { ok: true, transportOk: true, needsAttention: false, cursor: 0, warnings: [], lastError: null, lastSyncAt: 0, pending: 0, pendingTotal: 0, pendingProcessed: 0, pulled: 0, pushed: 0, skipped: 0, conflicts: 0, halted: null, phase: "complete" }; } }),
+    createMirror: () => {
+      const empty = () => ({ ok: true, transportOk: true, needsAttention: false, cursor: 0, warnings: [], lastError: null, lastSyncAt: 0, pending: 0, pendingTotal: 0, pendingProcessed: 0, pulled: 0, pushed: 0, skipped: 0, conflicts: 0, halted: null, phase: "complete" as const, assets: { pending: 0, pulled: 0, pushed: 0, skipped: 0, conflicts: 0, bytes: 0 }, assetMode: "sse" as const, assetCursor: 0, assetHeadSeq: 0 });
+      return { async sync() { syncs++; return empty(); }, async syncAssets() { return empty(); } };
+    },
   }).finally(() => { finished = true; });
   t.after(() => process.emit("SIGTERM"));
   assert.equal(await waitFor(async () => Object.keys((await readSyncdState(env))?.workspaces ?? {}).length === 1), true, "the service picks the registered project up");
@@ -494,6 +498,8 @@ test("vibe-syncd syncs in real time via SSE, falls back to polling on 404, and r
   let sseEnabled = true;
   const docs = new Map<string, { version: number; content: string | null }>();
   const changes: Array<{ seq: number; path: string; op: "upsert" | "delete"; version: number; hash?: string; content?: string }> = [];
+  const assets = new Map<string, { version: number; bytes: Buffer; hash: string; mediaType: string }>();
+  const assetChanges: Array<{ seq: number; path: string; op: "upsert" | "delete"; version: number; hash?: string; size?: number; mediaType?: string; originClientId?: string }> = [];
   const subscribers = new Set<http.ServerResponse>();
   const putDoc = (path: string, content: string | null, originClientId?: string) => {
     const version = (docs.get(path)?.version ?? 0) + 1;
@@ -507,6 +513,17 @@ test("vibe-syncd syncs in real time via SSE, falls back to polling on 404, and r
   };
   putDoc("AGENTS.md", "rules\n");
   putDoc(".vibe/progress.md", "init\n");
+  const putRemoteAsset = (path: string, bytes: Buffer, originClientId?: string) => {
+    const version = (assets.get(path)?.version ?? 0) + 1;
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    assets.set(path, { version, bytes, hash, mediaType: "application/pdf" });
+    const seq = assetChanges.length + 1;
+    const change = { seq, path, op: "upsert" as const, version, hash, size: bytes.byteLength, mediaType: "application/pdf", ...(originClientId ? { originClientId } : {}) };
+    assetChanges.push(change);
+    const frame = `id: ${seq}\nevent: asset_change\ndata: ${JSON.stringify(change)}\n\n`;
+    for (const res of subscribers) { try { res.write(frame); } catch { /* ignore */ } }
+    return change;
+  };
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
@@ -514,13 +531,33 @@ test("vibe-syncd syncs in real time via SSE, falls back to polling on 404, and r
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     };
-    if (url.pathname === "/api/healthz") return send(200, { ok: true, schemaVersion: 7, workspaceCount: 1 });
+    if (url.pathname === "/api/healthz") return send(200, { ok: true, schemaVersion: 8, workspaceCount: 1 });
     if (req.headers.authorization !== `Bearer ${KEY}`) return send(401, { error: { code: "unauthenticated" } });
     if (url.pathname === "/api/connect") return send(200, { workspace: { id: "ws_live", name: "Live", type: "engineering-dev" } });
+    if (url.pathname === "/api/workspaces/ws_live/asset-changes") {
+      const since = Number(url.searchParams.get("since") ?? 0);
+      const page = assetChanges.filter(change => change.seq > since);
+      return send(200, { changes: page, headSeq: assetChanges.length });
+    }
+    const assetPrefix = "/api/workspaces/ws_live/assets/";
+    if (url.pathname.startsWith(assetPrefix)) {
+      const path = decodeURIComponent(url.pathname.slice(assetPrefix.length));
+      const asset = assets.get(path);
+      if (req.method === "GET" && url.searchParams.get("history") === "1") {
+        if (!asset) return send(404, { error: { code: "asset_not_found" } });
+        return send(200, { path, versions: [{ version: asset.version, op: "upsert", hash: asset.hash, size: asset.bytes.byteLength, mediaType: asset.mediaType, at: new Date().toISOString(), seq: assetChanges.length }] });
+      }
+      if (req.method === "GET") {
+        if (!asset) return send(404, { error: { code: "asset_not_found" } });
+        res.writeHead(200, { "content-type": asset.mediaType, "content-length": String(asset.bytes.byteLength), etag: `"${asset.version}"` });
+        return res.end(asset.bytes);
+      }
+      return send(405, { error: { code: "method_not_allowed" } });
+    }
     if (url.pathname === "/api/workspaces/ws_live/events") {
       if (!sseEnabled) return send(404, { error: { code: "not_found" } });
       res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", "x-accel-buffering": "no" });
-      res.write(`id: ${changes.length}\nevent: ready\ndata: ${JSON.stringify({ workspaceId: "ws_live", headSeq: changes.length, since: Number(url.searchParams.get("since") ?? 0), resetRequired: false })}\n\n`);
+      res.write(`id: ${changes.length}\nevent: ready\ndata: ${JSON.stringify({ workspaceId: "ws_live", headSeq: changes.length, assetHeadSeq: assetChanges.length, since: Number(url.searchParams.get("since") ?? 0), resetRequired: false })}\n\n`);
       subscribers.add(res);
       res.once("close", () => subscribers.delete(res));
       return;
@@ -555,10 +592,16 @@ test("vibe-syncd syncs in real time via SSE, falls back to polling on 404, and r
   const serverUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   const env = { ...process.env, VIBE_STATE_HOME: stateHome };
-  // `connect` binds, syncs once and registers the workspace; that registration is how the service learns about it.
+  const connectPdf = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x43, 0xff, 0x10]);
+  putRemoteAsset(".vibe/docs/connect.pdf", connectPdf);
+  // `connect` binds, syncs documents and assets once and registers the workspace; that registration is how the service learns about it.
   const connectResult = await workbenchOperation("connect", { workspaceRoot: projA, serverUrl, key: KEY });
   assert.equal(connectResult.status, "connected");
-  assert.equal((connectResult.sync as { ok: boolean }).ok, true);
+  const connectSummary = connectResult.sync as { ok: boolean; assetMode: string; assets: { pulled: number } };
+  assert.equal(connectSummary.ok, true);
+  assert.equal(connectSummary.assetMode, "sse", "connect runs the asset pass against schema v8");
+  assert.equal(connectSummary.assets.pulled, 1, "connect pulls the asset feed, not only documents");
+  assert.equal((await readFile(join(projA, ".vibe", "docs", "connect.pdf"))).equals(connectPdf), true);
   await connectWorkspace(projB, { serverUrl, key: KEY });
   const binding = { workspaceId: "ws_live", workspaceType: "engineering-dev", serverUrl };
   assert.deepEqual((await listRegisteredWorkspaces(env)).map(entry => entry.root), [await realpath(projA)]);
@@ -607,12 +650,29 @@ test("vibe-syncd syncs in real time via SSE, falls back to polling on 404, and r
   });
   assert.equal(received, true, "projA must receive remote change via SSE before 60s reconcile");
 
+  // The asset feed uses its own SSE event and cursor; the daemon must pull it without waiting for reconciliation.
+  const pdf = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0xff, 0x00, 0x80]);
+  putRemoteAsset(".vibe/docs/report.pdf", pdf);
+  const assetReceived = await waitUntil(async () => {
+    try { return (await readFile(join(projA, ".vibe", "docs", "report.pdf"))).equals(pdf); }
+    catch { return false; }
+  });
+  assert.equal(assetReceived, true, "asset_change must trigger an independent asset pass over SSE");
+  const assetState = await waitUntil(async () => {
+    const st = await readSyncdState(env);
+    const ws = st?.workspaces[await realpath(projA)];
+    return ws !== undefined && ws.assetCursor >= 1 && ws.assets.bytes >= pdf.byteLength && ws.assetMode === "sse";
+  });
+  assert.equal(assetState, true, "status exposes the asset cursor, byte count and SSE mode");
+
   // Run doctor while syncd is alive.
   const doc = await workbenchOperation("doctor", { workspaceRoot: projA });
   assert.equal(doc.healthy, true);
   const checks = doc.checks as Array<{ name: string; status: string }>;
   assert.ok(checks.some(c => c.name === "syncd_process" && c.status === "pass"));
   assert.ok(checks.some(c => c.name.startsWith("sse:") && c.status === "pass"));
+  assert.ok(checks.some(c => c.name.startsWith("schema:") && c.status === "pass"), "doctor reads schemaVersion from healthz JSON");
+  assert.ok(checks.some(c => c.name.startsWith("assets:") && c.status === "pass"), "doctor probes the asset feed, not a single asset");
 
   await syncdPromise;
 
@@ -629,8 +689,8 @@ test("vibe-syncd syncs in real time via SSE, falls back to polling on 404, and r
   const degraded = await waitUntil(async () => {
     const st = await readSyncdState(env);
     const ws = st?.workspaces[await realpath(projA)];
-    return ws?.syncMode === "polling" && ws?.fallback === "polling";
+    return ws?.syncMode === "polling" && ws?.fallback === "polling" && ws?.assetMode === "polling";
   });
-  assert.equal(degraded, true, "syncd must fall back to polling when SSE returns 404");
+  assert.equal(degraded, true, "syncd must fall back to polling when SSE returns 404, including the asset cadence");
   await fallbackPromise;
 });

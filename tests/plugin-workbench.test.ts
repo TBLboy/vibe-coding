@@ -55,7 +55,7 @@ async function bind(root: string, env: NodeJS.ProcessEnv): Promise<void> {
 }
 
 function summary(cursor: number, at = Date.now()): SyncSummary {
-  return { ok: true, transportOk: true, needsAttention: false, cursor, warnings: [], lastError: null, lastSyncAt: at, pending: 0, pendingTotal: 0, pendingProcessed: 0, pulled: 0, pushed: 0, skipped: 0, conflicts: 0, halted: null, phase: 'complete' };
+  return { ok: true, transportOk: true, needsAttention: false, cursor, warnings: [], lastError: null, lastSyncAt: at, pending: 0, pendingTotal: 0, pendingProcessed: 0, pulled: 0, pushed: 0, skipped: 0, conflicts: 0, halted: null, phase: 'complete', assets: { pending: 0, pulled: 0, pushed: 0, skipped: 0, conflicts: 0, bytes: 0 }, assetMode: 'sse', assetCursor: 0, assetHeadSeq: 0 };
 }
 
 function git(cwd: string, args: string[]): string {
@@ -266,7 +266,7 @@ test("P07: a file change syncs after the debounce; the periodic sync remains the
     // Every tick after the change waits a millisecond or more: the 500 ms debounce, then a wide margin.
     maxTicks: 900,
     enableSse: false,
-    createMirror: () => ({ async sync() { calls++; return summary(calls); } }),
+    createMirror: () => ({ async sync() { calls++; return summary(calls); }, async syncAssets() { return summary(0); } }),
   });
   assert.equal(calls, 2, "startup plus one debounced file-change sync");
   const last = await readLastResult(await realpath(f.project), f.env);
@@ -296,6 +296,7 @@ test("the periodic sync runs when nothing else triggers, and the service publish
         if (calls === 1) observed.push(await readSyncdState(f.env));
         return summary(calls);
       },
+      async syncAssets() { return summary(0); },
     }),
   });
   assert.equal(calls, 3, "startup, then one sync per polling interval");
