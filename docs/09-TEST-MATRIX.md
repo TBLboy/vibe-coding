@@ -180,7 +180,7 @@ Do not call the package release-ready until:
 
 ## V2 project initialization (`scripts/test_v2_project_init.py`)
 
-- A fresh project receives the authoritative engineering-dev v6 seven-file template, no prebuilt Session, and `.vibe/tasks/.gitkeep`. Template source/export bytes match; existing projects are not silently overlaid.
+- A fresh project receives the authoritative engineering-dev v7 seven-file template, no prebuilt Session, and `.vibe/tasks/.gitkeep`. Template source/export bytes match; existing projects are not silently overlaid.
 - An existing `AGENTS.md` keeps every byte (including CRLF); the managed block is injected at the top, and a rerun is `unchanged`.
 - A template change updates only the span between the markers; malformed markers are reported and the file is left untouched.
 - The general rules are numbered contiguously starting at rule 1.
