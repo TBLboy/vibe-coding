@@ -26,7 +26,7 @@
 | reviewer 的输出格式能通过 `task apply-review` 的校验 | `plugin-reviewer-contract`、`plugin-review-binding` |
 | 记忆根只有一个解析器；`project inspect` 与 Workbench 的结论一致；工程初始化先预览后写入 | `plugin-project`、`plugin-workbench`、`memory-root` |
 | 只读命令不启动进程、不写状态；`status` 不登记工程；`disconnect` 注销工程并清除凭据，不停止服务 | `plugin-workbench` |
-| 同步服务：新服务名与任务名、`--state-root`、归属检查拒绝时不写入任何内容、稳定副本、单实例、`disconnect` 后不再同步该工程 | `plugin-syncd-sse`、`plugin-workbench`、`workbench-e2e` |
+| 同步服务：新服务名与任务名、`--state-root`、归属检查拒绝时不写入任何内容、稳定副本、单实例、`disconnect` 后不再同步该工程；Windows 本地化输出、去引号命令、隐藏启动器的解析与父进程守卫 | `plugin-syncd-sse`、`plugin-service-windows`、`plugin-workbench`、`workbench-e2e` |
 | 同步的退避、预算重试、文件监听重挂 | `plugin-worker-resilience` |
 | Vibe Task 的状态机、证据规则、策略、记录校验、回执归属 | `task-machine`、`task-policy`、`task-record`、`artifact-evidence`、`memory-policy`、`plugin-task`、`plugin-boundaries`、`plugin-release-regressions` |
 | 与 Workbench 服务端的共享契约未被修改 | `shared/team-contracts/*.test.ts`（含 SHA256SUMS 漂移守卫） |

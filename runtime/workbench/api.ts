@@ -373,6 +373,13 @@ async function doctorOperation(input: Record<string, unknown>) {
       detail: `${service.label} is registered but not loaded`,
       remediation: `Run \`${SERVICE_INSTALL_COMMAND}\` to load and start the service.`,
     });
+  } else if (service.platform === "win32" && !service.launcherPath) {
+    checks.push({
+      name: "os_service",
+      status: "warn",
+      detail: `${service.label} starts node.exe directly, so a console window opens at logon`,
+      remediation: `Run \`${SERVICE_INSTALL_COMMAND}\` to switch the task to the hidden launcher.`,
+    });
   } else {
     checks.push({ name: "os_service", status: "pass", detail: `${service.manager} service ${service.label} registered and loaded` });
   }

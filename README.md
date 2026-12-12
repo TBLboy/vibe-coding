@@ -27,13 +27,18 @@
 claude --plugin-dir /path/to/plunging-claude
 ```
 
-正式安装：仓库里的 marketplace 定义在 `.claude-plugin/marketplace.json`。
+正式安装：仓库里的 marketplace 定义在 `.claude-plugin/marketplace.json`，插件名为 `vibe`。
 
-```
-/plugin install vibe --marketplace <owner>/<repo>
+```bash
+/plugin install vibe --marketplace TBLboy/vibe-coding
 ```
 
-这条安装路径尚未实测。marketplace 定义目前只在本分支上，仓库的默认分支上没有，安装前需要先把它放到默认分支，或者用 `/plugin marketplace add <本仓库路径>` 从本地添加。
+这条安装路径尚未实测。marketplace 定义目前只在 `plunging-claude` 分支上，默认分支（`main`）没有；直接按仓库安装前需要先把它放到默认分支。也可以从本地添加 marketplace 后安装：
+
+```bash
+/plugin marketplace add <本仓库路径>
+/plugin install vibe@vibe-coding-claude
+```
 
 ## 工作方式
 

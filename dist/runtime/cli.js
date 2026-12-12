@@ -64,6 +64,7 @@ export function cliHelp() {
         "  VIBE_WORKBENCH_DEBOUNCE_MS                   Local change debounce in ms (default 2000)",
         "  VIBE_WORKBENCH_DAEMON_BUDGET_MS              Document sync budget of the sync service in ms (default 30000)",
         "  VIBE_ASSET_BUDGET_MS                         Asset pass budget for CLI and sync service in ms (default 300000)",
+        "  VIBE_SYNCD_LAUNCHER                          Set by the generated Windows launcher: syncd exits when its wscript parent ends",
     ].join("\n");
 }
 function parseArgs(argv) {

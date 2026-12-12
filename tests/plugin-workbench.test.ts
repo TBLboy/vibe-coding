@@ -333,8 +333,13 @@ test("CLI: doctor compares the running sync service with the CLI build and point
   assert.equal(current.report.healthy, true);
   assert.equal(current.checks.find(item => item.name === "syncd_process")?.status, "pass");
   const osService = current.checks.find(item => item.name === "os_service");
-  assert.equal(osService?.status, "warn", "the OS service is not registered in the fixture's plist directory");
-  assert.equal(osService?.remediation, `Ask the user, then run \`${SERVICE_INSTALL_COMMAND}\` to register OS auto-start.`);
+  assert.equal(osService?.status, "warn");
+  if (osService?.detail.includes("is not registered")) {
+    assert.equal(osService.remediation, `Ask the user, then run \`${SERVICE_INSTALL_COMMAND}\` to register OS auto-start.`);
+  } else {
+    // A host that already runs the service reports the fixture state root as a stale entry instead.
+    assert.match(osService?.detail ?? "", /points to another version/u);
+  }
 
   await writeServiceState("0.0.1", "another-build");
   const outdated = await checks();

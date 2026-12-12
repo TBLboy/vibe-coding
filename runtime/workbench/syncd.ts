@@ -142,6 +142,27 @@ export function syncdProcessAlive(pid: number, pidStartedAt?: string | null): bo
   return ownerAlive({ pid, token: "check", startedAt: 0, pidStartedAt: pidStartedAt ?? null });
 }
 
+/**
+ * The Windows task runs `wscript.exe <launcher>` and waits; Task Scheduler's /End
+ * kills only wscript. The generated launcher sets VIBE_SYNCD_LAUNCHER=1 for its
+ * node child, which then watches that parent and exits, so stopping or replacing
+ * the task never leaves an orphan daemon behind.
+ */
+export function launcherParentPid(
+  env: NodeJS.ProcessEnv,
+  parentPid: number,
+  platform: NodeJS.Platform = process.platform,
+): number | null {
+  if (platform !== "win32" || env.VIBE_SYNCD_LAUNCHER !== "1") return null;
+  return Number.isSafeInteger(parentPid) && parentPid > 0 ? parentPid : null;
+}
+
+/** Cheap liveness check; an unknowable process counts as alive, so a guess never stops the daemon. */
+function parentAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+
 class WorkspaceChannel {
   readonly entry: RegistryEntry;
   private readonly env: NodeJS.ProcessEnv;
@@ -612,6 +633,7 @@ export async function runSyncd(options: SyncdOptions = {}): Promise<void> {
 
   const clientId = await ensureClientId(env);
   const managedBy = env.VIBE_WORKBENCH_SYNCD_MANAGED ?? null;
+  const launcherParent = launcherParentPid(env, process.ppid);
   const channels = new Map<string, WorkspaceChannel>();
 
   let stopped = false;
@@ -620,6 +642,7 @@ export async function runSyncd(options: SyncdOptions = {}): Promise<void> {
   let lastRegistryCheck = Number.NEGATIVE_INFINITY;
   let lastStateBody = "";
   let lastStatePublishedAt = 0;
+  let lastParentCheck = startedAt;
   let ticks = 0;
 
   const onSignal = (): void => { stopReason = "signal"; stopped = true; };
@@ -715,6 +738,12 @@ export async function runSyncd(options: SyncdOptions = {}): Promise<void> {
     while (!stopped && (options.maxTicks === undefined || ticks < options.maxTicks)) {
       ticks++;
       const now = nowFn();
+
+      // wscript is the task's process; when Task Scheduler ends it, this child must not linger.
+      if (launcherParent !== null && now - lastParentCheck >= 2_000) {
+        lastParentCheck = now;
+        if (!parentAlive(launcherParent)) { stopReason = "parent-exited"; break; }
+      }
 
       if (registryDirty || now - lastRegistryCheck >= REGISTRY_RECHECK_INTERVAL_MS) {
         lastRegistryCheck = now;
