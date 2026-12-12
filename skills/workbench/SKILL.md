@@ -1,6 +1,6 @@
 ---
 name: workbench
-description: Vibe 工程初始化（生成 .vibe 与 AGENTS.md，不是 CLAUDE.md）、Workbench 连接、同步状态与冲突处理。
+description: Vibe 工程初始化（生成 .vibe 与 AGENTS.md，不是 CLAUDE.md）、Workbench 连接与绑定、同步状态与冲突处理。
 ---
 
 # Workbench
@@ -23,9 +23,10 @@ JSON
 
 ## 2 Key
 
-1. Key 不出现在命令行、heredoc、对话记录或临时文件里。请用户在自己的环境里设置 `WORKBENCH_KEY`，服务地址可以用 `WORKBENCH_URL`。输入里没有 `key` 时，CLI 读取 `WORKBENCH_KEY`。
-2. 调用 `connect` 时不写 `key`。不把 Key 写进 Vibe Task、`.vibe/` 下的文件、源码或日志，不在回复里复述。不猜测，不轮换。
-3. 用户自己创建了含 Key 的输入文件时，只把文件路径交给 `--input`，不读取，不复述其内容。
+1. 默认从环境读取：输入里没有 `key` 时，CLI 用 `WORKBENCH_KEY`，服务地址用 `WORKBENCH_URL`。
+2. 用户明确给出 Key 并要求连接时，直接把 `key` 放进本次 `connect` 的输入，不必先让用户改环境变量。Key 因此会出现在本次命令和会话记录里，这是用户知情的选择。
+3. Key 只用于本次调用：不写进 Vibe Task、`.vibe/` 下的文件、源码、日志或临时文件，不在回复里复述，不替用户写进 shell 启动文件。不猜测，不轮换。
+4. 用户自己创建了含 Key 的输入文件时，只把文件路径交给 `--input`，不读取，不复述其内容。
 
 ## 3 初始化
 

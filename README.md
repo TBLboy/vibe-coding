@@ -47,7 +47,7 @@ claude --plugin-dir /path/to/plunging-claude
 
 同步由一个机器级的后台服务 `vibe-syncd` 完成，它只由 `workbench service-install` 和系统服务管理器启动，其他命令不会启动或替换它。
 
-1. `workbench connect` 绑定工程并同步一次。Key 通过 `WORKBENCH_KEY` 环境变量或用户自建的文件提供，不要写进命令或对话。
+1. `workbench connect` 绑定工程并同步一次。Key 默认来自 `WORKBENCH_KEY` 环境变量或用户自建的文件；用户明确给出时也可以直接放进本次输入，但不写进仓库、`.vibe/`、日志或回复。
 2. 征得同意后执行 `workbench service-install`，注册并启动后台服务（macOS 为 launchd，Windows 为计划任务）。
 3. 同步冲突由用户决定；远端服务器上的操作只在明确要求时执行。
 4. `workbench disconnect` 停止同步某个工程；`workbench doctor` 用于诊断。

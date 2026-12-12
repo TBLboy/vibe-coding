@@ -55,7 +55,7 @@ export function cliHelp(): string {
     "stdout holds {ok:false, code, message, ...} and the exit code is 2-5.",
     "",
     "Environment:",
-    "  WORKBENCH_URL, WORKBENCH_KEY                 Defaults for connect. Never put a Key in a command, a file in .vibe/, a Task or a transcript.",
+    "  WORKBENCH_URL, WORKBENCH_KEY                 Defaults for connect. A Key the user provides may be used once; never write it to .vibe/, a Task, a log or a reply.",
     "  VIBE_STATE_HOME                              Device state root. Default: <CLAUDE_CONFIG_DIR or ~/.claude>/vibe-worklog",
     "  CLAUDE_CONFIG_DIR                            Where the default state root lives",
     "  VIBE_WORKBENCH_LAUNCHD_DIR                   Directory for the launchd plist (diagnostics and tests)",

@@ -305,7 +305,7 @@ SessionStart 注入全文，`{ROOT}` 替换为记忆根的绝对路径：
 4. **服务指向稳定路径。** `service-install` 时把运行时打包或复制到 `<stateHome>/runtime/<version>/`，只拷一个文件跑不起来。启动前自检脚本是否存在，不存在就自我注销。doctor 报告版本漂移和 node 路径失效，因为 plist 写死了安装时的 node 路径。
 5. **服务归属检查。** 安装前先读现有服务的 ProgramArguments，不是自己的就拒绝并报告，不 bootout、不覆盖。
 6. **去掉 CLI 的隐式生命周期。** 现在 `cli.ts:67-80` 让 `project inspect`、`task *`、`workbench status` 都可能拉起或替换 daemon。改完后，daemon 只由 `service-install` 和服务管理器拉起；新增的只读子命令 `hook session-start` 见 §7。
-7. **输入走 stdin。** 支持 `--input -`。Key 只能来自 `WORKBENCH_KEY` 或用户自建的文件，Skill 明确禁止把 Key 写进命令，否则它会进入 transcript。
+7. **输入走 stdin。** 支持 `--input -`。Key 默认来自 `WORKBENCH_KEY` 或用户自建的文件；用户明确给出时可以放进本次输入直接使用，但不得写进仓库、`.vibe/`、日志或回复。Key 出现在命令里会进入 transcript，这是允许的取舍。
 8. **daemon 指纹。** 改为版本号加构建哈希，只许新版本替换旧版本。实测现在两份构建会来回互相替换。daemon 由服务管理器托管时，CLI 只报告、不替换。
 9. **只保留一个记忆根解析器。** 以 `inspectProject` 为准，加上签名与 `$HOME` 边界（§7）。hook、task、workbench 都调用同一个函数。现在有多套解析，实测结论不一致。
 10. **Bash 超时。** connect 和 sync 的默认预算是 120 秒，正好等于 Bash 工具的默认超时。Skill 要显式传入不超过 100000 ms 的预算，或者给这次 Bash 调用设 `timeout: 300000`。
