@@ -28,6 +28,23 @@ const listen = (server: Server): Promise<number> => new Promise((resolve, reject
 before(async () => {
   upstream = createServer((req, res) => {
     res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/healthz') {
+      res.end(JSON.stringify({ ok: true, schemaVersion: 8, workspaceCount: 1 }));
+      return;
+    }
+    if (req.url === '/api/workspaces/ws_test/assets/.vibe%2Fdocs%2Freport.pdf') {
+      lastWorkspaceAuth = req.headers.authorization ?? '';
+      const body = Buffer.alloc(2 * 1024 * 1024, 0x5a);
+      res.writeHead(200, {
+        'content-type': 'application/pdf',
+        'content-length': String(body.length),
+        'content-disposition': 'inline; filename="report.pdf"',
+        'etag': '"3"',
+        'cache-control': 'private, max-age=0, must-revalidate',
+      });
+      res.end(body);
+      return;
+    }
     if (req.url === '/api/workspaces') {
       lastAdminAuth = req.headers.authorization ?? '';
       res.end(JSON.stringify({ workspaces: [] }));
@@ -71,6 +88,7 @@ test('serves SPA assets only after authentication', async () => {
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Workbench/);
   assert.match(page.headers.get('content-security-policy') ?? '', /default-src 'self'/);
+  assert.match(page.headers.get('content-security-policy') ?? '', /img-src 'self' data: blob:/);
   const asset = await fetch(`${gatewayUrl}/assets/app.js`, { headers: { authorization: auth } });
   assert.equal(asset.status, 200);
   assert.match(asset.headers.get('cache-control') ?? '', /immutable/);
@@ -105,7 +123,22 @@ test('looks up a workspace key and never exposes it to the browser', async () =>
 test('health endpoint is available without credentials', async () => {
   const response = await fetch(`${gatewayUrl}/bff/healthz`);
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true, service: 'workbench-web' });
+  assert.deepEqual(await response.json(), { ok: true, service: 'workbench-web', schemaVersion: 8 });
+});
+
+test('streams workspace assets with their response headers and no buffering limit', async () => {
+  const response = await fetch(`${gatewayUrl}/bff/proxy/ws/ws_test/assets/.vibe%2Fdocs%2Freport.pdf`, {
+    headers: { authorization: auth, 'x-workbench-request': '1' },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'application/pdf');
+  assert.equal(response.headers.get('content-length'), String(2 * 1024 * 1024));
+  assert.match(response.headers.get('content-disposition') ?? '', /inline; filename="report.pdf"/);
+  assert.equal(response.headers.get('etag'), '"3"');
+  assert.match(response.headers.get('cache-control') ?? '', /must-revalidate/);
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal((await response.arrayBuffer()).byteLength, 2 * 1024 * 1024);
+  assert.equal(lastWorkspaceAuth, 'Bearer workspace-key-secret');
 });
 
 test('rejects encoded static path traversal', async () => {

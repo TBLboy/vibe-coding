@@ -1,5 +1,5 @@
 import raw from './seed.json';
-import { latest, sourceView, isTask, type Snapshot, type Workspace, type Knowledge, type Source, type SourceView, type SourceState, type CreateInput, type Preview, type KnowledgeInput, type Revision, type WorkbenchApi } from './contracts';
+import { latest, sourceView, isTask, isAsset, type Snapshot, type Workspace, type Knowledge, type Source, type SourceView, type SourceState, type CreateInput, type Preview, type KnowledgeInput, type Revision, type AssetVersion, type WorkbenchApi } from './contracts';
 export { sourceView };
 export class ApiError extends Error {
     constructor(public status: number, message: string) { super(message); }
@@ -43,9 +43,20 @@ export class MockApi implements WorkbenchApi {
     async document(id: string, path: string, version?: number) { await this.wait(); const file = this.workspace(id).files.find(item => item.path === path); if (!file) throw new ApiError(404, '文件不存在'); const revision = version === undefined ? latest(file) : file.revisions.find(item => item.version === version); if (!revision) throw new ApiError(404, '版本不存在'); return clone(revision); }
     async fileHistory(id: string, path: string) { await this.wait(); const file = this.workspace(id).files.find(item => item.path === path); if (!file) throw new ApiError(404, '文件不存在'); return file.revisions.map(revision => ({ version: revision.version, op: revision.content === null ? 'delete' as const : 'upsert' as const, at: revision.at, seq: revision.seq, hash: revision.hash })); }
     async changePage(id: string, since: number, limit = 100) { await this.wait(); const all = this.workspace(id).files.flatMap(file => file.revisions.map(revision => ({ seq: revision.seq, path: file.path, op: revision.content === null ? 'delete' as const : 'upsert' as const, version: revision.version, at: revision.at, ...(revision.hash === null ? {} : { hash: revision.hash }) }))).sort((a, b) => a.seq - b.seq); const changes = all.filter(change => change.seq > since).slice(0, limit); const nextSeq = changes.at(-1)?.seq ?? since; return { changes: clone(changes), nextSeq, hasMore: all.some(change => change.seq > nextSeq) }; }
-    async snapshot() { await this.wait(); return clone(this.data); }
+    async snapshot() { await this.wait(); return { ...clone(this.data), schemaVersion: 8 }; }
     async write(id: string, path: string, content: string | null, expected: number) { await this.wait(); if (isTask(path) || path.startsWith('.vibe/tasks/'))
-        throw new ApiError(403, 'Task 由插件 Runtime 管理，只读'); const result = this.setFile(this.workspace(id), path, content, expected); this.persist(); return clone(result); }
+        throw new ApiError(403, 'Task 由插件 Runtime 管理，只读'); const w = this.workspace(id); if (w.files.some(f => f.path === path && isAsset(f)))
+        throw new ApiError(409, '附件只能通过历史版本恢复，Web 不提供上传或删除'); const result = this.setFile(w, path, content, expected); this.persist(); return clone(result); }
+    private assetFile(id: string, path: string) { const f = this.workspace(id).files.find(f => f.path === path && isAsset(f)); if (!f)
+        throw new ApiError(404, '附件不存在'); return f; }
+    async asset(id: string, path: string, version?: number) { await this.wait(); const f = this.assetFile(id, path); const rev = version === undefined ? latest(f) : f.revisions.find(r => r.version === version); if (!rev)
+        throw new ApiError(404, '附件版本不存在'); const mediaType = f.mediaType ?? 'application/octet-stream'; const bytes = mediaType === 'application/pdf'
+        ? new TextEncoder().encode('%PDF-1.4\n% Mock attachment\n%%EOF\n')
+        : Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='), c => c.charCodeAt(0)); return new Blob([bytes], { type: mediaType }); }
+    async assetHistory(id: string, path: string): Promise<AssetVersion[]> { await this.wait(); const f = this.assetFile(id, path); return f.revisions.map(r => ({ version: r.version, op: r.op ?? 'upsert' as const, at: r.at, seq: r.seq, hash: r.hash, size: f.size ?? null, mediaType: f.mediaType ?? null })); }
+    async restoreAsset(id: string, path: string, version: number, expected: number) { await this.wait(); const w = this.workspace(id), f = this.assetFile(id, path), head = latest(f); if (head.version !== expected)
+        throw new ApiError(409, '附件版本已变化，请重新加载'); const source = f.revisions.find(r => r.version === version); if (!source)
+        throw new ApiError(404, '附件版本不存在'); const restored = { version: expected + 1, content: null, hash: source.hash, at: new Date().toISOString(), seq: ++w.seq, op: 'upsert' as const, deletedAt: null }; f.revisions.push(restored); f.size = f.size; this.persist(); return clone({ ...restored, size: f.size ?? null, mediaType: f.mediaType ?? null }) as AssetVersion; }
     async sourceDiff(id: string, source: string) { await this.wait(); const w = this.workspace(id), s = w.sources.find(s => s.id === source); if (!s)
         throw new ApiError(404, '来源不存在'); return clone(sourceView(this.data, w, s)); }
     async adopt(id: string, source: string, expected: SourceView, confirm: boolean) { await this.wait(); const w = this.workspace(id), s = w.sources.find(s => s.id === source); if (!s || !confirm)

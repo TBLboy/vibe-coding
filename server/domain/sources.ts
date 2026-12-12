@@ -2,6 +2,8 @@ import { PROJECT_SKILL_ROOT } from "../../shared/team-contracts/layout.ts";
 import type { TeamDatabase } from "../store/sqlite.ts";
 import { ApiError, invalid, notFound } from "../http/errors.ts";
 import { deleteDocument, getDocument, writeDocument } from "./documents.ts";
+import { PathKindConflictError } from "./assets.ts";
+import { pathsCollide } from "../../shared/team-contracts/limits.ts";
 import { getKnowledge, orgScopeIds } from "./org.ts";
 import { anchorExistingRule, detachRule, findUnanchoredRuleBlocks, hasRuleAnchor, insertRule, locateRule, normalizeRuleBody, replaceRule } from "./anchors.ts";
 import { loadSelectionInScope, parseKnowledgeIds, parseResolutions, recordSource, type ImportStatus, type SelectionItem } from "./inherit.ts";
@@ -82,6 +84,12 @@ function workspaceScopeIds(store: TeamDatabase, workspaceId: string): string[] {
 /** TRK-06: an active (non-detached) source already ties this knowledge to the workspace. */
 function hasActiveSource(store: TeamDatabase, workspaceId: string, knowledgeId: string): boolean {
   return store.db.prepare("SELECT 1 FROM org_source WHERE workspace_id=? AND knowledge_id=? AND detached_at IS NULL").get(workspaceId, knowledgeId) !== undefined;
+}
+
+function assertNoAssetPathConflict(store: TeamDatabase, workspaceId: string, path: string): void {
+  if (!path.startsWith(".vibe/docs/")) return;
+  const assets = store.db.prepare("SELECT path FROM asset WHERE workspace_id=? AND deleted_at IS NULL").all(workspaceId) as { path: string }[];
+  if (assets.some((asset) => asset.path === path || pathsCollide(asset.path, path))) throw new PathKindConflictError();
 }
 
 function nodePathNames(store: TeamDatabase, nodeId: string | null): string[] {
@@ -396,6 +404,7 @@ function runCheck(store: TeamDatabase, workspaceId: string, knowledgeIds: string
       }
       fileNames.add(folded);
       const path = `.vibe/docs/${k.fileName}`;
+      assertNoAssetPathConflict(store, workspaceId, path);
       const doc = getDocument(store, { workspaceId, path });
       if (doc && doc.deletedAt === null) conflicts.push({ type: "path_conflict", knowledgeId: k.id, path, existing: "workspace" });
       else documents.push({ path, version: doc?.version ?? 0 });

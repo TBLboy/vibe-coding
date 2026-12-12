@@ -4,7 +4,7 @@ import { ApiError, invalid, notFound, text } from "../http/errors.ts";
 import { writeDocument } from "./documents.ts";
 import { issueWorkspaceKey } from "./key.ts";
 import { validateWorkspacePath } from "./paths.ts";
-import { validText, pathsCollide, MAX_DOCUMENT_BYTES } from "../../shared/team-contracts/limits.ts";
+import { validText, pathsCollide, MAX_DOCUMENT_BYTES, DEFAULT_ASSET_QUOTA_BYTES } from "../../shared/team-contracts/limits.ts";
 import { DEFAULT_TYPE, getTemplate } from "../templates/registry.ts";
 import { applySelection, computeCreateConflicts, loadSelection, parseKnowledgeIds, parseResolutions, type ImportStatus, type SelectionItem } from "./inherit.ts";
 
@@ -27,8 +27,9 @@ function requireOrgNode(store: TeamDatabase, orgNodeId: string): void {
 }
 
 /** Creates the workspace, its Key, the type template files and any selected organization knowledge in one transaction. */
-export function createWorkspace(store: TeamDatabase, body: Record<string, unknown>, now: number, importing = false): { workspace: WorkspaceInfo; key: string; imported?: { knowledgeId: string; status: ImportStatus }[] } {
+export function createWorkspace(store: TeamDatabase, body: Record<string, unknown>, now: number, importing = false, assetQuotaBytes = DEFAULT_ASSET_QUOTA_BYTES): { workspace: WorkspaceInfo; key: string; imported?: { knowledgeId: string; status: ImportStatus }[] } {
   const name = text(body.name, "name", 100);
+  if (!Number.isSafeInteger(assetQuotaBytes) || assetQuotaBytes < 1) throw new Error("invalid asset quota");
   const type = body.type === undefined ? DEFAULT_TYPE : body.type;
   if (typeof type !== "string") invalid("Invalid type");
   const pack = getTemplate(type);
@@ -70,9 +71,10 @@ export function createWorkspace(store: TeamDatabase, body: Record<string, unknow
   const id = `ws_${randomUUID()}`, iso = new Date(now).toISOString();
   return store.transaction((db) => {
     db.prepare("INSERT INTO org (id,name,created_at) VALUES ('single','single',?) ON CONFLICT(id) DO NOTHING").run(iso);
-    db.prepare("INSERT INTO workspace (id,org_id,name,slug,created_by,created_at,type,org_node_id) VALUES (?,?,?,?,?,?,?,?)")
-      .run(id, "single", name, id, "admin", iso, type, orgNodeId);
+    db.prepare("INSERT INTO workspace (id,org_id,name,slug,created_by,created_at,type,org_node_id,asset_quota_bytes) VALUES (?,?,?,?,?,?,?,?,?)")
+      .run(id, "single", name, id, "admin", iso, type, orgNodeId, assetQuotaBytes);
     db.prepare("INSERT INTO workspace_seq (workspace_id,seq) VALUES (?,0)").run(id);
+    db.prepare("INSERT INTO workspace_asset_seq (workspace_id,seq) VALUES (?,0)").run(id);
     const key = issueWorkspaceKey(store, id, now);
     // CRE-04: template files first, then organization knowledge; the change feed proves the order.
     for (const f of files) writeDocument(store, { workspaceId: id, path: f.path, content: f.content, expectedVersion: 0, now: iso });

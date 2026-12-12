@@ -8,8 +8,20 @@ export interface WorkspaceChangeEvent {
   originClientId?: string | null;
 }
 
+export interface WorkspaceAssetChangeEvent {
+  seq: number;
+  path: string;
+  op: "upsert" | "delete";
+  version: number;
+  hash?: string;
+  size?: number;
+  mediaType?: string;
+  originClientId?: string | null;
+}
+
 export interface SubscribeOptions {
   headSeq: number;
+  assetHeadSeq: number;
   since: number;
   heartbeatMs?: number;
 }
@@ -97,6 +109,7 @@ export class WorkspaceEventBus {
       res.write(formatSse("ready", {
         workspaceId,
         headSeq: options.headSeq,
+        assetHeadSeq: options.assetHeadSeq,
         since: options.since,
         resetRequired: options.since > options.headSeq,
       }, options.headSeq));
@@ -115,6 +128,24 @@ export class WorkspaceEventBus {
       path: event.path,
       op: event.op,
       version: event.version,
+      ...(event.originClientId ? { originClientId: event.originClientId } : {}),
+    }, event.seq);
+    for (const subscriber of [...set]) {
+      if (subscriber.res.writableEnded || subscriber.res.destroyed) continue;
+      try { subscriber.res.write(payload); }
+      catch { subscriber.res.destroy(); }
+    }
+  }
+
+  publishAssetChange(workspaceId: string, event: WorkspaceAssetChangeEvent): void {
+    const set = this.subscribers.get(workspaceId);
+    if (!set || set.size === 0) return;
+    const payload = formatSse("asset_change", {
+      seq: event.seq,
+      path: event.path,
+      op: event.op,
+      version: event.version,
+      ...(event.op === "upsert" ? { hash: event.hash, size: event.size, mediaType: event.mediaType } : {}),
       ...(event.originClientId ? { originClientId: event.originClientId } : {}),
     }, event.seq);
     for (const subscriber of [...set]) {

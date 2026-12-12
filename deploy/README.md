@@ -59,5 +59,7 @@ curl -u workbench:<password> -I https://49.233.90.195/
 ```
 
 Also verify one authenticated workspace read and one document write/delete
-round trip from the browser. Do not print environment files or credentials to
-logs.
+round trip from the browser. Verify one binary asset through the BFF: upload a
+small PDF, confirm inline/attachment headers and a byte-identical download, then
+delete it and confirm the tombstone. Do not print environment files or
+credentials to logs.

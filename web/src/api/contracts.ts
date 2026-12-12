@@ -1,14 +1,21 @@
 export type SourceState = 'current' | 'org_updated' | 'workspace_modified' | 'conflict' | 'unlocatable' | 'source_deleted' | 'workspace_deleted';
 export type KnowledgeKind = 'skill' | 'rule' | 'doc';
+export type FileKind = 'document' | 'asset';
 export interface Revision {
     version: number;
     content: string | null;
     at: string;
     seq: number;
     hash: string | null;
+    op?: 'upsert' | 'delete';
+    deletedAt?: string | null;
 }
 export interface EngineeringFile {
     path: string;
+    /** Older snapshots omit this; treat a missing kind as a document. */
+    kind?: FileKind;
+    size?: number;
+    mediaType?: string;
     revisions: Revision[];
 }
 export interface OrgNode {
@@ -57,6 +64,7 @@ export interface Workspace {
     complete?: boolean;
 }
 export interface Snapshot {
+    schemaVersion?: number;
     workspaces: Workspace[];
     nodes: OrgNode[];
     knowledge: Knowledge[];
@@ -67,6 +75,10 @@ export interface DocumentVersion {
     at: string;
     seq: number;
     hash: string | null;
+}
+export interface AssetVersion extends DocumentVersion {
+    size: number | null;
+    mediaType: string | null;
 }
 export interface ChangeEvent {
     seq: number;
@@ -130,6 +142,9 @@ export interface WorkbenchApi {
     snapshot(): Promise<Snapshot>;
     document(id: string, path: string, version?: number): Promise<Revision>;
     fileHistory(id: string, path: string): Promise<DocumentVersion[]>;
+    asset(id: string, path: string, version?: number): Promise<Blob>;
+    assetHistory(id: string, path: string): Promise<AssetVersion[]>;
+    restoreAsset(id: string, path: string, version: number, expected: number): Promise<AssetVersion>;
     changePage(id: string, since: number, limit?: number): Promise<ChangePage>;
     write(id: string, path: string, content: string | null, expected: number): Promise<Revision>;
     sourceDiff(id: string, source: string): Promise<SourceView>;
@@ -146,7 +161,8 @@ export interface WorkbenchApi {
     key(id: string): Promise<string>;
 }
 export const latest = (f: EngineeringFile) => f.revisions[f.revisions.length - 1];
-export const currentFiles = (w: Workspace) => w.files.filter(f => latest(f).content !== null && !f.path.endsWith('/.gitkeep'));
+export const isAsset = (f: EngineeringFile) => f.kind === 'asset';
+export const currentFiles = (w: Workspace) => w.files.filter(f => !f.path.endsWith('/.gitkeep') && (isAsset(f) ? latest(f)?.content === null && latest(f)?.deletedAt == null : latest(f)?.content !== null));
 export const stateLabel: Record<SourceState, string> = { current: '一致', org_updated: '组织有更新', workspace_modified: '工程已修改', conflict: '需要合并判断', unlocatable: '规则锚点丢失', source_deleted: '来源已删除', workspace_deleted: '工程副本已删除' };
 export const kindLabel: Record<KnowledgeKind, string> = { skill: 'Skill', rule: '规则', doc: '文档' };
 export const orgPath = (s: Snapshot, id: string | null): string => { const names: string[] = []; const seen = new Set<string>(); while (id && !seen.has(id)) {

@@ -1,6 +1,6 @@
 # Vibe Workbench — Neutral Engineering Record Service
 
-This is the single API-only personal engineering record service (Node.js + SQLite schema 7). OpenCode, Codex and other authorized clients use the same workspace, Key, file/version/change-feed protocol. The server does not know or select an AI host and does not execute or control Tasks, agents, models or skills. The API has no accounts, members, team tasks or task board. An optional same-origin React console lives under `web/` and is served by the BFF under `gateway/`; it uses single-user Basic Auth at the edge. See [server guide](server/README.md) for configuration and API.
+This is the single API-only personal engineering record service (Node.js + SQLite schema 8). OpenCode, Codex and other authorized clients use the same workspace, Key, file/version/change-feed protocol. The server does not know or select an AI host and does not execute or control Tasks, agents, models or skills. The API has no accounts, members, team tasks or task board. An optional same-origin React console lives under `web/` and is served by the BFF under `gateway/`; it uses single-user Basic Auth at the edge. See [server guide](server/README.md) for configuration and API.
 
 Workbench is the primary initializer. Empty creation uses the canonical engineering-dev template; explicit local initialization uses the generated companion pack; existing logs can be imported atomically via `/api/workspaces/import`. Git remains independent.
 

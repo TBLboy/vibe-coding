@@ -1,4 +1,4 @@
-import { type Snapshot, type Workspace, type Knowledge, type Source, type SourceView, type CreateInput, type Preview, type KnowledgeInput, type Revision, type DocumentVersion, type WorkbenchApi, type OrgNode, type ChangeEvent, type ChangePage } from './contracts';
+import { type Snapshot, type Workspace, type Knowledge, type Source, type SourceView, type CreateInput, type Preview, type KnowledgeInput, type Revision, type DocumentVersion, type AssetVersion, type WorkbenchApi, type OrgNode, type ChangeEvent, type ChangePage, type EngineeringFile } from './contracts';
 
 class RealApiError extends Error {
     constructor(public status: number, message: string) { super(message); }
@@ -35,6 +35,7 @@ interface ServerPreview {
     readVersions?: { agentsVersion?: number; documents?: { path: string; version: number }[] };
 }
 interface PendingPreview { readVersions?: ServerPreview['readVersions']; workspaceId: string | null }
+interface OverviewFile { kind?: 'document' | 'asset'; path: string; version: number; updatedAt: string; hash: string | null; seq: number; size?: number; mediaType?: string }
 
 const SEGMENT = (value: string) => encodeURIComponent(value);
 const documentPath = (path: string) => path.split('/').map(SEGMENT).join('/');
@@ -134,7 +135,7 @@ export class RealApi implements WorkbenchApi {
         }));
     }
 
-    private fromFullWorkspace(info: WorkspaceInfo, changes: ChangeItem[], sources: ServerSource[]): Workspace {
+    private fromFullWorkspace(info: WorkspaceInfo, changes: ChangeItem[], sources: ServerSource[], assets: OverviewFile[] = []): Workspace {
         const byPath = new Map<string, Map<number, Revision>>();
         let seq = 0;
         for (const change of changes) {
@@ -149,10 +150,19 @@ export class RealApi implements WorkbenchApi {
             });
             byPath.set(change.path, revisions);
         }
-        const files = [...byPath.entries()].map(([path, revisions]) => ({
+        const documents: EngineeringFile[] = [...byPath.entries()].map(([path, revisions]) => ({
             path,
+            kind: 'document' as const,
             revisions: [...revisions.values()].sort((a, b) => a.version - b.version || a.seq - b.seq),
         })).filter((file) => file.revisions.length > 0);
+        const assetFiles: EngineeringFile[] = assets.filter((file) => file.kind === 'asset').map((file) => ({
+            path: file.path,
+            kind: 'asset',
+            size: file.size,
+            mediaType: file.mediaType,
+            revisions: [{ version: file.version, content: null, at: file.updatedAt, seq: file.seq, hash: file.hash, op: 'upsert', deletedAt: null }],
+        }));
+        const files = [...documents, ...assetFiles].sort((a, b) => a.path.localeCompare(b.path));
         return {
             id: info.id,
             name: info.name,
@@ -168,11 +178,13 @@ export class RealApi implements WorkbenchApi {
     /** Metadata-only first paint. Contents and history load per workspace on demand. */
     async overview(): Promise<Snapshot> {
         const payload = await this.request<{
-            workspaces: (WorkspaceInfo & { seq: number; files: { path: string; version: number; updatedAt: string; hash: string | null; seq: number }[]; sources: ServerSource[] })[];
+            schemaVersion?: number;
+            workspaces: (WorkspaceInfo & { seq: number; files: OverviewFile[]; sources: ServerSource[] })[];
             nodes: OrgNode[];
             knowledge: { id: string; nodeId: string; kind: 'skill' | 'rule' | 'doc'; title: string; slug: string | null; fileName: string | null; revision: number; files: ServerKnowledgeFile[] }[];
         }>('GET', '/bff/proxy/admin/overview');
         const snapshot: Snapshot = {
+            schemaVersion: payload.schemaVersion,
             workspaces: payload.workspaces.map((workspace) => ({
                 id: workspace.id,
                 name: workspace.name,
@@ -180,7 +192,17 @@ export class RealApi implements WorkbenchApi {
                 type: 'engineering-dev',
                 files: workspace.files.map((file) => ({
                     path: file.path,
-                    revisions: [{ version: file.version, content: '', at: file.updatedAt, seq: file.seq, hash: file.hash }],
+                    kind: file.kind ?? 'document',
+                    ...(file.kind === 'asset' ? { size: file.size, mediaType: file.mediaType } : {}),
+                    revisions: [{
+                        version: file.version,
+                        content: file.kind === 'asset' ? null : '',
+                        at: file.updatedAt,
+                        seq: file.seq,
+                        hash: file.hash,
+                        op: 'upsert' as const,
+                        ...(file.kind === 'asset' ? { deletedAt: null } : {}),
+                    }],
                 })),
                 sources: this.toSources(workspace.sources),
                 seq: workspace.seq,
@@ -206,6 +228,46 @@ export class RealApi implements WorkbenchApi {
         return result.versions;
     }
 
+    private async rawAsset(path: string, suffix: string): Promise<Response> {
+        const response = await fetch(`/bff/proxy/ws/${SEGMENT(path)}${suffix}`, {
+            credentials: 'same-origin',
+            headers: { 'X-Workbench-Request': '1' },
+        });
+        if (!response.ok) {
+            let message = response.statusText || `HTTP ${response.status}`;
+            try {
+                const payload = await response.clone().json() as { error?: { message?: string } };
+                message = payload.error?.message ?? message;
+            } catch { /* binary or empty error body */ }
+            throw new RealApiError(response.status, message);
+        }
+        return response;
+    }
+
+    async asset(id: string, path: string, version?: number): Promise<Blob> {
+        const query = new URLSearchParams({ inline: '1' });
+        if (version !== undefined) query.set('version', String(version));
+        const response = await this.rawAsset(id, `/assets/${SEGMENT(path)}?${query.toString()}`);
+        return response.blob();
+    }
+
+    async assetHistory(id: string, path: string): Promise<AssetVersion[]> {
+        const result = await this.keyed<{ versions: AssetVersion[] }>(
+            id, 'GET', `/assets/${SEGMENT(path)}?history=1`,
+        );
+        return result.versions;
+    }
+
+    async restoreAsset(id: string, path: string, version: number, expected: number): Promise<AssetVersion> {
+        await this.keyed<{ version: number; seq: number }>(
+            id, 'POST', `/assets/${SEGMENT(path)}/restore`, { version }, { 'If-Match': String(expected) },
+        );
+        const versions = await this.assetHistory(id, path);
+        const restored = versions.find((item) => item.version === expected + 1) ?? versions.at(-1);
+        if (!restored) throw new RealApiError(502, '恢复后未找到新版本');
+        return restored;
+    }
+
     async changePage(id: string, since: number, limit = 100): Promise<ChangePage> {
         const batch = await this.keyed<ChangeBatch>(id, 'GET', `/changes?since=${since}&limit=${limit}&includeContent=0`);
         return {
@@ -223,9 +285,10 @@ export class RealApi implements WorkbenchApi {
     }
 
     async snapshot(): Promise<Snapshot> {
-        const [workspaceResult, treeResult] = await Promise.all([
+        const [workspaceResult, treeResult, overview] = await Promise.all([
             this.request<{ workspaces: WorkspaceInfo[] }>('GET', '/bff/proxy/admin/workspaces'),
             this.request<{ nodes: OrgNode[] }>('GET', '/bff/proxy/admin/org/tree'),
+            this.overview(),
         ]);
         const nodes: OrgNode[] = treeResult.nodes.map((node) => ({ id: node.id, name: node.name, parentId: node.parentId }));
         const workspaces = await Promise.all(workspaceResult.workspaces.map(async (info) => {
@@ -233,7 +296,13 @@ export class RealApi implements WorkbenchApi {
                 this.changes(info.id),
                 this.keyed<{ sources: ServerSource[] }>(info.id, 'GET', '/sources'),
             ]);
-            return this.fromFullWorkspace(info, changes, sourceResult.sources);
+            const assets = overview.workspaces.find((workspace) => workspace.id === info.id)?.files
+                .filter((file) => file.kind === 'asset')
+                .map((file): OverviewFile => {
+                    const revision = file.revisions.at(-1)!;
+                    return { kind: 'asset', path: file.path, version: revision.version, updatedAt: revision.at, hash: revision.hash, seq: revision.seq, size: file.size, mediaType: file.mediaType };
+                }) ?? [];
+            return this.fromFullWorkspace(info, changes, sourceResult.sources, assets);
         }));
 
         const summaries = new Map<string, ServerKnowledgeInfo>();
@@ -245,7 +314,7 @@ export class RealApi implements WorkbenchApi {
             const detail = await this.request<{ knowledge: ServerKnowledgeInfo; files: ServerKnowledgeFile[] }>('GET', `/bff/proxy/admin/org/knowledge/${SEGMENT(summary.id)}`);
             return this.toKnowledge({ ...detail.knowledge, fileName: detail.knowledge.fileName ?? null, files: detail.files });
         }));
-        const snapshot = { workspaces, nodes, knowledge };
+        const snapshot = { schemaVersion: overview.schemaVersion, workspaces, nodes, knowledge };
         this.cached = snapshot;
         return snapshot;
     }

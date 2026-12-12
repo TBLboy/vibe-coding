@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { hashToken } from "../domain/secrets.ts";
 
-export const CURRENT_SCHEMA_VERSION = 7;
+export const CURRENT_SCHEMA_VERSION = 8;
 
 export interface Migration {
   version: number;
@@ -333,6 +333,73 @@ export const MIGRATIONS: readonly Migration[] = [
         );
 
         ALTER TABLE workspace ADD COLUMN org_node_id TEXT;
+      `);
+    },
+  },
+  {
+    // v8: opaque .vibe/docs/ attachments, independent sequence and quota.
+    version: 8,
+    apply(db) {
+      db.exec(`
+        CREATE TABLE asset_blob (
+          hash TEXT PRIMARY KEY,
+          size INTEGER NOT NULL CHECK (size >= 0),
+          created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE asset (
+          id TEXT PRIMARY KEY,
+          workspace_id TEXT NOT NULL REFERENCES workspace(id) ON DELETE CASCADE,
+          path TEXT NOT NULL,
+          version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+          content_hash TEXT,
+          size INTEGER,
+          media_type TEXT,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT,
+          UNIQUE (workspace_id, path)
+        );
+
+        CREATE TABLE asset_version (
+          asset_id TEXT NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+          version INTEGER NOT NULL CHECK (version >= 1),
+          content_hash TEXT,
+          size INTEGER,
+          media_type TEXT,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (asset_id, version),
+          CHECK ((content_hash IS NULL AND size IS NULL AND media_type IS NULL)
+              OR (content_hash IS NOT NULL AND size IS NOT NULL AND media_type IS NOT NULL))
+        );
+
+        CREATE TABLE asset_change (
+          workspace_id TEXT NOT NULL REFERENCES workspace(id) ON DELETE CASCADE,
+          seq INTEGER NOT NULL CHECK (seq >= 1),
+          path TEXT NOT NULL,
+          op TEXT NOT NULL CHECK (op IN ('upsert','delete')),
+          version INTEGER NOT NULL CHECK (version >= 1),
+          content_hash TEXT,
+          size INTEGER,
+          media_type TEXT,
+          origin_client_id TEXT,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (workspace_id, seq),
+          CHECK ((op = 'upsert' AND content_hash IS NOT NULL AND size IS NOT NULL AND media_type IS NOT NULL)
+              OR (op = 'delete' AND content_hash IS NULL AND size IS NULL AND media_type IS NULL))
+        );
+
+        CREATE INDEX asset_change_workspace_path_idx ON asset_change(workspace_id, path, seq);
+
+        CREATE TABLE workspace_asset_seq (
+          workspace_id TEXT PRIMARY KEY REFERENCES workspace(id) ON DELETE CASCADE,
+          seq INTEGER NOT NULL DEFAULT 0 CHECK (seq >= 0)
+        );
+
+        ALTER TABLE workspace ADD COLUMN asset_quota_bytes INTEGER NOT NULL DEFAULT 10000000000;
+
+        INSERT INTO workspace_asset_seq(workspace_id, seq)
+          SELECT id, 0 FROM workspace
+          WHERE id NOT IN (SELECT workspace_id FROM workspace_asset_seq);
       `);
     },
   },

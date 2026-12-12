@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { hashContent } from "../../shared/team-contracts/manifest.ts";
 import { validateServerPath } from "../../shared/team-contracts/layout.ts";
 import { validateWorkspacePath } from "./paths.ts";
+import { PathKindConflictError } from "./assets.ts";
 import { withTransaction, type TeamDatabase } from "../store/sqlite.ts";
 
 import { MAX_DOCUMENT_BYTES, validText, pathsCollide } from "../../shared/team-contracts/limits.ts";
@@ -190,6 +191,8 @@ export function writeDocument(value: DbLike, input: WriteDocumentInput): Documen
     if (input.content !== null) {
       const paths = db.prepare("SELECT path FROM document WHERE workspace_id=? AND deleted_at IS NULL").all(input.workspaceId) as {path:string}[];
       if (paths.some(row => pathsCollide(row.path,input.path))) throw new Error("invalid document path collision");
+      const assets = db.prepare("SELECT path FROM asset WHERE workspace_id=? AND deleted_at IS NULL").all(input.workspaceId) as {path:string}[];
+      if (assets.some(row => row.path === input.path || pathsCollide(row.path, input.path))) throw new PathKindConflictError();
     }
     const existing = db.prepare(
       "SELECT id, version, content_hash FROM document WHERE workspace_id = ? AND path = ?",

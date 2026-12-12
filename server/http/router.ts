@@ -1,6 +1,9 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createServer as createSecureServer, type Server as SecureServer } from "node:https";
 import { readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import type { TeamDatabase } from "../store/sqlite.ts";
 import { CURRENT_SCHEMA_VERSION } from "../store/schema.ts";
 import { assertId } from "../../shared/team-contracts/binding.ts";
@@ -15,12 +18,25 @@ import { getOverview } from "../domain/overview.ts";
 import { createKnowledge, createOrgNode, deleteKnowledge, getKnowledge, getOrgNode, getOrgScope, listOrgNodes, renameOrgNode, updateKnowledge } from "../domain/org.ts";
 import { previewWorkspaceCreation } from "../domain/inherit.ts";
 import { checkKnowledgeImport, diffSource, detachSource, importKnowledge, listWorkspaceSources, updateSource } from "../domain/sources.ts";
+import { AssetBlobCorruptError, AssetConflictError, AssetInvalidCursorError, AssetNotFoundError, AssetQuotaError, AssetVersionDeletedError, AssetVersionNotFoundError, PathKindConflictError, SourcePathConflictError, assetHeadSeq, deleteAsset, getAsset, getAssetVersion, isAssetPath, listAssetChanges, listAssetVersions, restoreAsset, writeAsset, type AssetWriteResult } from "../domain/assets.ts";
+import { BlobCorruptError, BlobMissingError, BlobTooLargeError, blobSize, commitStagedBlob, openBlob, stageBlob } from "../store/blob.ts";
 import { ApiError, bodyObject, forbidden, invalid, notFound, unauthenticated } from "./errors.ts";
 import { adminIdempotentMutation, idempotentMutation, type Reply } from "./idempotency.ts";
 
 export interface RequestLog { event: "api_request"; method: string; route: string; status: number; durationMs: number }
-export interface ServerOptions { adminToken: string; now?: () => number; logger?: (entry: RequestLog) => void; tls?: { cert: string; key: string }; sseHeartbeatMs?: number }
-import { MAX_BODY, MAX_DOCUMENT_BODY, MAX_IMPORT_BODY } from "../../shared/team-contracts/limits.ts";
+export interface ServerOptions {
+  adminToken: string;
+  now?: () => number;
+  logger?: (entry: RequestLog) => void;
+  tls?: { cert: string; key: string };
+  sseHeartbeatMs?: number;
+  blobRoot?: string;
+  assetMaxBytes?: number;
+  assetQuotaBytes?: number;
+  assetTimeoutMs?: number;
+  otherTimeoutMs?: number;
+}
+import { DEFAULT_ASSET_QUOTA_BYTES, MAX_ASSET_BYTES, MAX_BODY, MAX_DOCUMENT_BODY, MAX_IMPORT_BODY } from "../../shared/team-contracts/limits.ts";
 
 function readBody(req: IncomingMessage, maxBytes = MAX_BODY): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
@@ -85,6 +101,93 @@ function clientIdHeader(req: IncomingMessage): string | null {
   const trimmed = raw.trim();
   return /^[A-Za-z0-9_-]{1,128}$/u.test(trimmed) ? trimmed : null;
 }
+function assetPath(value: string): string {
+  let path: string;
+  try { path = decodeURIComponent(value); } catch { throw new ApiError(400, "invalid_path", "Invalid asset path"); }
+  if (!isAssetPath(path)) throw new ApiError(400, "invalid_path", "Asset path must be under .vibe/docs/");
+  return path;
+}
+function requiredContentLength(req: IncomingMessage, maxBytes: number): number {
+  const raw = req.headers["content-length"];
+  if (typeof raw !== "string") throw new ApiError(411, "length_required", "Content-Length is required");
+  if (!/^(0|[1-9][0-9]*)$/u.test(raw) || !Number.isSafeInteger(Number(raw))) throw new ApiError(400, "invalid_request", "Invalid Content-Length");
+  const size = Number(raw);
+  if (size > maxBytes) throw new ApiError(413, "asset_too_large", "Asset is too large");
+  return size;
+}
+function inferMediaType(path: string): string {
+  const extension = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+  if (extension === "pdf") return "application/pdf";
+  if (extension === "png") return "image/png";
+  if (extension === "jpg" || extension === "jpeg") return "image/jpeg";
+  if (extension === "gif") return "image/gif";
+  if (extension === "webp") return "image/webp";
+  if (extension === "txt") return "text/plain";
+  return "application/octet-stream";
+}
+function requestMediaType(req: IncomingMessage, path: string): string {
+  const raw = req.headers["content-type"];
+  if (raw === undefined) return inferMediaType(path);
+  if (typeof raw !== "string") throw new ApiError(400, "invalid_media_type", "Invalid media type");
+  const value = raw.trim();
+  if (!value || value.length > 255 || !/^[\x20-\x7E]+$/u.test(value)) throw new ApiError(400, "invalid_media_type", "Invalid media type");
+  const mediaPattern = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}(?:\s*;\s*[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}=(?:"[^"\\\r\n]*"|[A-Za-z0-9!#$&^_.+-]+))*$/u;
+  if (!mediaPattern.test(value)) throw new ApiError(400, "invalid_media_type", "Invalid media type");
+  const essence = value.split(";")[0].trim().toLowerCase();
+  return essence;
+}
+function mediaTypeForHeader(value: string | null): string {
+  return value && /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$/u.test(value)
+    ? value : "application/octet-stream";
+}
+function contentDisposition(path: string, mediaType: string, inline: boolean): string {
+  const name = path.slice(path.lastIndexOf("/") + 1) || "asset";
+  const fallback = name.replace(/[^\x20-\x7E]|["\\]/gu, "_").slice(0, 120) || "asset";
+  const encoded = encodeURIComponent(name).replace(/[!'()*]/gu, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+  const disposition = inline && new Set(["application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp", "text/plain"]).has(mediaType.toLowerCase())
+    ? "inline" : "attachment";
+  return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+function assetHeaders(asset: { version: number; size: number; mediaType: string | null }, path: string, inline: boolean): Record<string, string | number> {
+  if (asset.size === null) throw new AssetBlobCorruptError();
+  return {
+    "content-type": mediaTypeForHeader(asset.mediaType),
+    "content-length": asset.size,
+    "content-disposition": contentDisposition(path, mediaTypeForHeader(asset.mediaType), inline),
+    "cache-control": "private, max-age=0, must-revalidate",
+    "etag": `"${asset.version}"`,
+    "accept-ranges": "none",
+    "x-content-type-options": "nosniff",
+  };
+}
+async function sendAsset(
+  req: IncomingMessage,
+  res: import("node:http").ServerResponse,
+  blobRoot: string,
+  path: string,
+  asset: { version: number; hash: string | null; size: number | null; mediaType: string | null },
+  inline: boolean,
+): Promise<void> {
+  if (asset.hash === null || asset.size === null) throw new AssetBlobCorruptError();
+  const headers = assetHeaders({ version: asset.version, size: asset.size, mediaType: asset.mediaType }, path, inline);
+  if (req.method === "HEAD") {
+    if (await blobSize(blobRoot, asset.hash) !== asset.size) throw new BlobCorruptError();
+    res.writeHead(200, headers);
+    res.end();
+    return;
+  }
+  const opened = await openBlob(blobRoot, asset.hash);
+  if (opened.size !== asset.size) {
+    opened.stream.destroy();
+    throw new BlobCorruptError();
+  }
+  res.writeHead(200, headers);
+  try { await pipeline(opened.stream, res); }
+  catch { res.destroy(); }
+}
+function assetMetadata(value: { path: string; version: number; hash: string | null; size: number | null; mediaType: string | null; seq: number }) {
+  return { path: value.path, version: value.version, hash: value.hash, size: value.size, mediaType: value.mediaType, seq: value.seq };
+}
 function workspaceHeadSeq(store: TeamDatabase, workspaceId: string): number {
   return (store.db.prepare("SELECT seq FROM workspace_seq WHERE workspace_id = ?").get(workspaceId) as { seq: number } | undefined)?.seq ?? 0;
 }
@@ -101,16 +204,34 @@ function emitChangesSince(bus: WorkspaceEventBus, store: TeamDatabase, workspace
 export function createTeamServer(store: TeamDatabase, options: ServerOptions): Server | SecureServer {
   const bus = new WorkspaceEventBus();
   const clock = options.now ?? Date.now;
+  const assetMaxBytes = options.assetMaxBytes ?? MAX_ASSET_BYTES;
+  if (!Number.isSafeInteger(assetMaxBytes) || assetMaxBytes < 1 || assetMaxBytes > MAX_ASSET_BYTES) throw new Error("Invalid assetMaxBytes");
+  const assetQuotaBytes = options.assetQuotaBytes ?? DEFAULT_ASSET_QUOTA_BYTES;
+  if (!Number.isSafeInteger(assetQuotaBytes) || assetQuotaBytes < 1) throw new Error("Invalid assetQuotaBytes");
+  const assetTimeoutMs = options.assetTimeoutMs ?? 300000;
+  const otherTimeoutMs = options.otherTimeoutMs ?? 65000;
+  if (!Number.isSafeInteger(assetTimeoutMs) || assetTimeoutMs < 1) throw new Error("Invalid assetTimeoutMs");
+  if (!Number.isSafeInteger(otherTimeoutMs) || otherTimeoutMs < 1) throw new Error("Invalid otherTimeoutMs");
+  const blobRoot = options.blobRoot ?? join(process.cwd(), "team-data", "blobs");
   store.db.prepare("DELETE FROM idempotency WHERE created_at<=?").run(clock() - 24 * 60 * 60 * 1000);
   store.db.prepare("DELETE FROM admin_request WHERE created_at<=?").run(clock() - 24 * 60 * 60 * 1000);
   const handler = async (req: IncomingMessage, res: import("node:http").ServerResponse) => {
     const started = Date.now(), method = req.method ?? "GET";
     let route = "not_found", reply: Reply;
     let drain: Promise<void> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const clearTimer = () => { if (timer !== undefined) { clearTimeout(timer); timer = undefined; } };
     try {
       const target = req.url ?? "/";
       if (!target.startsWith("/") || target.startsWith("//") || target.includes("#")) throw new ApiError(400, "invalid_request", "Invalid request target");
       const rawPath = target.split("?")[0], url = new URL(target, "http://localhost");
+      const timeoutMs = rawPath.includes("/assets/") ? assetTimeoutMs : rawPath.endsWith("/events") ? 0 : otherTimeoutMs;
+      if (timeoutMs > 0) {
+        timer = setTimeout(() => { req.destroy(); }, timeoutMs);
+        timer.unref();
+        res.once("finish", clearTimer);
+        res.once("close", clearTimer);
+      }
 
       const now = clock();
       // Reject unauthorized requests before buffering the body, but drain the stream so the client receives the HTTP error instead of ECONNRESET.
@@ -140,7 +261,7 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
         const body = await readBody(req);
         reply = adminIdempotentMutation(store, req.headers["idempotency-key"], { method, path: rawPath, body }, now,
           () => {
-            const result = createWorkspace(store, body, now);
+            const result = createWorkspace(store, body, now, false, assetQuotaBytes);
             return { status: 201, body: result, storedBody: { ...result, key: "", keyRetrievable: true } };
           });
       } else if (rawPath === "/api/workspaces/preview" && method === "POST") {
@@ -151,7 +272,7 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
         const body = await readBody(req, MAX_IMPORT_BODY);
         reply = adminIdempotentMutation(store, req.headers["idempotency-key"], { method, path: rawPath, body }, now,
           () => {
-            const result = createWorkspace(store, body, now, true);
+            const result = createWorkspace(store, body, now, true, assetQuotaBytes);
             return { status: 201, body: result, storedBody: { ...result, key: "", keyRetrievable: true } };
           });
       } else if (rawPath === "/api/workspaces" && method === "GET") {
@@ -251,7 +372,7 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
             route = "events.stream"; keyed(workspaceId);
             const since = integer(parameter(url, "since"), "since", 0);
             const headSeq = workspaceHeadSeq(store, workspaceId);
-            const subscribed = bus.subscribe(workspaceId, res, { headSeq, since, heartbeatMs: options.sseHeartbeatMs });
+            const subscribed = bus.subscribe(workspaceId, res, { headSeq, assetHeadSeq: assetHeadSeq(store, workspaceId), since, heartbeatMs: options.sseHeartbeatMs });
             if (!subscribed) throw new ApiError(503, "too_many_subscribers", "Too many active event subscribers");
             try { options.logger?.({ event: "api_request", method, route, status: 200, durationMs: Date.now() - started }); }
             catch { process.stderr.write("Workbench request logger failed\n"); }
@@ -264,6 +385,91 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
             const content = parameter(url, "includeContent");
             if (content !== null && content !== "0" && content !== "1") invalid("Invalid includeContent");
             reply = { status: 200, body: getChanges(store, { workspaceId, since, limit, includeContent: content !== "0" }) };
+          } else if (suffix === "/asset-changes" && method === "GET") {
+            route = "asset-changes.list"; keyed(workspaceId);
+            const since = integer(parameter(url, "since"), "since", 0), limit = integer(parameter(url, "limit"), "limit", 200);
+            if (limit < 1 || limit > 500) invalid("Invalid limit");
+            reply = { status: 200, body: listAssetChanges(store, { workspaceId, since, limit }) };
+          } else if (suffix.startsWith("/assets/") && method === "POST" && suffix.endsWith("/restore")) {
+            route = "assets.restore"; keyed(workspaceId);
+            const path = assetPath(suffix.slice("/assets/".length, -"/restore".length));
+            const expectedVersion = ifMatch(req);
+            const body = await readBody(req);
+            const version = body.version;
+            if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) invalid("Invalid version");
+            const beforeAssetSeq = assetHeadSeq(store, workspaceId);
+            let result: AssetWriteResult;
+            try {
+              result = store.transaction(() => {
+                keyed(workspaceId);
+                return restoreAsset(store, { workspaceId, path, expectedVersion, version, originClientId: clientIdHeader(req), now: new Date(now).toISOString() });
+              });
+            } catch (error) {
+              if (error instanceof AssetVersionDeletedError) throw new ApiError(422, "asset_version_deleted", "Asset version is a tombstone");
+              throw error;
+            }
+            if (result.seq > beforeAssetSeq) bus.publishAssetChange(workspaceId, { seq: result.seq, path, op: "upsert", version: result.version, hash: result.hash ?? undefined, size: result.size ?? undefined, mediaType: result.mediaType ?? undefined, originClientId: clientIdHeader(req) });
+            reply = { status: 200, body: assetMetadata(result) };
+          } else if (suffix.startsWith("/assets/") && ["GET", "HEAD", "PUT", "DELETE"].includes(method)) {
+            route = `assets.${method.toLowerCase()}`; keyed(workspaceId);
+            const path = assetPath(suffix.slice("/assets/".length));
+            if (method === "PUT") {
+              const declaredSize = requiredContentLength(req, assetMaxBytes);
+              const mediaType = requestMediaType(req, path);
+              const expectedVersion = ifMatch(req);
+              const staged = await stageBlob(blobRoot, req, assetMaxBytes);
+              if (staged.size !== declaredSize) {
+                await rm(staged.tempPath, { force: true });
+                throw new ApiError(400, "invalid_request", "Content-Length does not match the request body");
+              }
+              await commitStagedBlob(blobRoot, staged);
+              const beforeAssetSeq = assetHeadSeq(store, workspaceId);
+              const result = store.transaction(() => {
+                keyed(workspaceId);
+                return writeAsset(store, { workspaceId, path, expectedVersion, hash: staged.hash, size: staged.size, mediaType, originClientId: clientIdHeader(req), now: new Date(now).toISOString() });
+              });
+              if (result.seq > beforeAssetSeq) bus.publishAssetChange(workspaceId, { seq: result.seq, path, op: "upsert", version: result.version, hash: result.hash ?? undefined, size: result.size ?? undefined, mediaType: result.mediaType ?? undefined, originClientId: clientIdHeader(req) });
+              reply = { status: 200, body: assetMetadata(result) };
+            } else if (method === "DELETE") {
+              const expectedVersion = ifMatch(req);
+              await readBody(req);
+              const beforeAssetSeq = assetHeadSeq(store, workspaceId);
+              const result = store.transaction(() => {
+                keyed(workspaceId);
+                return deleteAsset(store, { workspaceId, path, expectedVersion, originClientId: clientIdHeader(req), now: new Date(now).toISOString() });
+              });
+              if (result.seq > beforeAssetSeq) bus.publishAssetChange(workspaceId, { seq: result.seq, path, op: "delete", version: result.version, originClientId: clientIdHeader(req) });
+              reply = { status: 200, body: assetMetadata(result) };
+            } else {
+              const history = parameter(url, "history"), requested = parameter(url, "version"), inlineValue = parameter(url, "inline");
+              if (inlineValue !== null && inlineValue !== "1") invalid("Invalid inline");
+              if (history !== null) {
+                if (method === "HEAD") throw new ApiError(400, "invalid_request", "history is not available for HEAD");
+                if (history !== "1") invalid("Invalid history");
+                if (requested !== null) throw new ApiError(400, "invalid_request", "history and version are mutually exclusive");
+                const versions = listAssetVersions(store, workspaceId, path);
+                if (versions === null) throw new AssetNotFoundError();
+                reply = { status: 200, body: { path, versions } };
+              } else {
+                let asset: { version: number; hash: string | null; size: number | null; mediaType: string | null };
+                if (requested !== null) {
+                  const version = integer(requested, "version");
+                  if (version < 1) throw new ApiError(400, "invalid_request", "Invalid version");
+                  const found = getAssetVersion(store, workspaceId, path, version);
+                  if (!found) throw new AssetVersionNotFoundError();
+                  if (found.deletedAt !== null) throw new AssetVersionDeletedError();
+                  asset = { version: found.version, hash: found.hash, size: found.size, mediaType: found.mediaType };
+                } else {
+                  const found = getAsset(store, workspaceId, path);
+                  if (!found || found.deletedAt !== null) throw new AssetNotFoundError();
+                  asset = { version: found.version, hash: found.hash, size: found.size, mediaType: found.mediaType };
+                }
+                await sendAsset(req, res, blobRoot, path, asset, inlineValue === "1");
+                try { options.logger?.({ event: "api_request", method, route, status: 200, durationMs: Date.now() - started }); }
+                catch { process.stderr.write("Workbench request logger failed\n"); }
+                return;
+              }
+            }
           } else if (suffix.startsWith("/documents/") && ["GET", "PUT", "DELETE"].includes(method)) {
             route = `documents.${method.toLowerCase()}`; keyed(workspaceId);
             const path = documentPath(suffix.slice("/documents/".length));
@@ -300,9 +506,37 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
         }
       }
     } catch (error) {
+      if (res.headersSent) {
+        if (!res.writableEnded && !res.destroyed) res.destroy();
+        clearTimer();
+        return;
+      }
+      if (res.destroyed) { clearTimer(); return; }
       if (drain) await drain;
       let failure: ApiError;
       if (error instanceof ApiError) failure = error;
+      else if (error instanceof PathKindConflictError) failure = new ApiError(409, "path_kind_conflict", error.message);
+      else if (error instanceof SourcePathConflictError) failure = new ApiError(409, "source_path_conflict", error.message);
+      else if (error instanceof AssetConflictError) failure = new ApiError(409, "conflict", error.message, {
+        currentVersion: error.currentVersion,
+        currentHash: error.currentHash,
+        currentSize: error.currentSize,
+        currentMediaType: error.currentMediaType,
+        size: error.currentSize,
+        mediaType: error.currentMediaType,
+      });
+      else if (error instanceof AssetQuotaError) failure = new ApiError(413, "asset_quota_exceeded", error.message, {
+        quotaBytes: error.quotaBytes,
+        usedBytes: error.usedBytes,
+        assetBytes: error.assetBytes,
+      });
+      else if (error instanceof AssetNotFoundError) failure = new ApiError(404, "asset_not_found", "Asset not found");
+      else if (error instanceof AssetVersionNotFoundError) failure = new ApiError(404, "asset_version_not_found", "Asset version not found");
+      else if (error instanceof AssetVersionDeletedError) failure = new ApiError(410, "asset_version_deleted", "Asset version is a tombstone");
+      else if (error instanceof AssetInvalidCursorError) failure = new ApiError(409, "invalid_cursor", error.message);
+      else if (error instanceof BlobTooLargeError) failure = new ApiError(413, "asset_too_large", "Asset is too large");
+      else if (error instanceof BlobMissingError) failure = new ApiError(500, "asset_blob_missing", "Asset blob is missing");
+      else if (error instanceof BlobCorruptError || error instanceof AssetBlobCorruptError) failure = new ApiError(500, "asset_blob_corrupt", "Asset blob is corrupt");
       else if (error instanceof DocumentConflictError) failure = new ApiError(409, "conflict", error.message, { currentVersion: error.currentVersion, currentHash: error.currentHash });
       else if (error instanceof Error && /^invalid /iu.test(error.message)) failure = new ApiError(422, "validation_failed", error.message);
       else if (error instanceof Error && error.message === "document not found") failure = new ApiError(404, "not_found", "Document not found");
@@ -315,7 +549,7 @@ export function createTeamServer(store: TeamDatabase, options: ServerOptions): S
     try { options.logger?.({ event: "api_request", method, route, status: reply.status, durationMs: Date.now() - started }); }
     catch { process.stderr.write("Workbench request logger failed\n"); }
   };
-  const tuning = { requestTimeout: 65000, headersTimeout: 5000, keepAliveTimeout: 5000, maxHeaderSize: 16384 };
+  const tuning = { requestTimeout: 0, headersTimeout: 5000, keepAliveTimeout: 5000, maxHeaderSize: 16384 };
   // TLS is opt-in; without it the server stays plain HTTP and must not be exposed publicly.
   const server = options.tls
     ? createSecureServer({ ...tuning, cert: readFileSync(options.tls.cert), key: readFileSync(options.tls.key) }, handler)
