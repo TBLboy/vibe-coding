@@ -270,6 +270,30 @@ svg {
   width: 25px;
   height: 25px;
 }
+.nav-label-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+.nav-label-toggle:hover {
+  color: var(--ink);
+}
+.nav-label-toggle svg {
+  color: var(--muted);
+}
+.nav-label-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.sidebar-section .search-field.compact {
+  max-width: none;
+  margin: 0 0 7px;
+}
 .nav-item {
   display: flex;
   align-items: center;
