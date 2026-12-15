@@ -18,7 +18,7 @@
 
 | 保证 | 测试 |
 |---|---|
-| 插件结构：清单（`.codex-plugin/plugin.json`、`.agents/plugins/marketplace.json`）、单个 exec form 的 SessionStart hook（插件根目录的 `hooks.json`，跨版本字节稳定有 SHA-256 守护）、五个 Skill、描述宽度预算、约定字数上限、安装副本可运行 | `plugin-package` |
+| 插件结构：清单（`.codex-plugin/plugin.json`、`.agents/plugins/marketplace.json`）、单个单命令字符串的 SessionStart hook（插件根目录的 `hooks.json`，跨版本字节稳定有 SHA-256 守护）、五个 Skill、描述宽度预算、约定字数上限、安装副本可运行 | `plugin-package` |
 | hook：非 Vibe 工程零输出；需要 `.vibe/progress.md` 签名；不越过主目录；子目录和 worktree 解析到记忆根；冲突时只提示；reviewer 等子 Agent 经 `SubagentStart` 分发，本插件从不订阅该事件，故不会收到协议注入；纯 ASCII 输出；CLI 失败时放行 | `plugin-session-start` |
 | 需求索引检查：一致、缺行、孤儿行、断表、重复 id、缺索引 | `plugin-check-index` |
 | 状态根：`CODEX_HOME` 默认位置、`VIBE_STATE_HOME` 覆盖、符号链接规范化、状态与回执都在工程之外 | `plugin-state-home`、`team-device-state` |

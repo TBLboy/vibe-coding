@@ -67,7 +67,9 @@ test("the plugin ships exactly one hook: SessionStart runs the session-start com
   assert.deepEqual(Object.keys(hooks.hooks), ["SessionStart"], "no other hook event is declared");
   assert.equal(hooks.hooks.SessionStart.length, 1);
   assert.deepEqual(hooks.hooks.SessionStart[0], {
-    hooks: [{ type: "command", command: "node", args: ["./scripts/vibe.mjs", "hook", "session-start"], timeout: 3 }],
+    // Codex runs hook handlers as a single shell command string; there is no `args` field
+    // (real sample: the figma plugin's hooks.json). An `args` array makes the hook fail to load.
+    hooks: [{ type: "command", command: "node ./scripts/vibe.mjs hook session-start", timeout: 3 }],
   });
 });
 
@@ -78,7 +80,7 @@ test("hooks.json is byte-stable across versions, so an upgrade never re-triggers
   // purpose is fine, but update this hash deliberately, not as a side effect of something else.
   const raw = await readFile(join(root, "hooks.json"));
   const digest = createHash("sha256").update(raw).digest("hex");
-  assert.equal(digest, "b60afce4e13738d1028c14b397b4504350377c227eb4b7263cc51ca5737f1633", "hooks.json bytes changed; this is a trust-breaking change for every installed user");
+  assert.equal(digest, "14f8b90d79245d3dd349839a3b98a5576657df87710b3c1efeb4f234db8d8014", "hooks.json bytes changed; this is a trust-breaking change for every installed user");
 });
 
 test("the reviewer contract states the read-only constraint as a self-imposed rule, not a host-enforced frontmatter", async () => {

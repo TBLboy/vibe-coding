@@ -3,11 +3,12 @@
 ## 结构
 
 ```
-.claude-plugin/   插件清单与 marketplace 定义
-hooks/            SessionStart hook（exec form 调用 node）
+.codex-plugin/    插件清单（plugin.json）
+.agents/plugins/  marketplace 定义（marketplace.json）
+hooks.json        插件根目录的 SessionStart hook（单条 shell 命令调用 node）
 context/          会话约定 protocol.md 与压缩尾注 compact-tail.md
 skills/           五个扁平 Skill：clarify、spec、decompose、implement、workbench
-agents/           reviewer：strict 审查用的只读子 Agent
+                  strict 审查的 reviewer 契约在 skills/implement/references/reviewer-contract.md
 scripts/vibe.mjs  CLI 入口，加载 dist/runtime/cli.js
 runtime/          CLI、hook、Vibe Task、工程初始化、Workbench 同步（TypeScript）
 shared/           与 Workbench 服务端逐字节同步的契约，带 SHA256SUMS 漂移守卫

@@ -25,7 +25,11 @@ export async function inspectHookTrust(env = process.env) {
     }
     const trusted = content
         .split(/\r?\n/u)
-        .some(line => /^\[hooks\.state\./u.test(line) && line.includes(HOOK_TRUST_MARKETPLACE) && line.includes("hooks.json") && line.includes("SessionStart"));
+        .some(line => /^\[hooks\.state\./u.test(line)
+        && line.includes(HOOK_TRUST_MARKETPLACE)
+        && line.includes("hooks.json")
+        // Real Codex (0.176) writes the event as session_start; the M0 probe saw SessionStart.
+        && line.toLowerCase().replace(/_/gu, "").includes("sessionstart"));
     return trusted
         ? { trusted: true, detail: `${configPath} records a trust decision for this plugin's SessionStart hook` }
         : { trusted: false, detail: `${configPath} has no [hooks.state] entry for this plugin's SessionStart hook` };

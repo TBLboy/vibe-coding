@@ -42,7 +42,7 @@
 
 **状态：** 已接受
 
-SessionStart hook 以 exec form 调用 `node scripts/vibe.mjs hook session-start`，只依赖 Node 一种运行时，stdout 只输出纯 ASCII JSON。hook 失败时会话照常进行。
+SessionStart hook 以单条 shell 命令字符串调用 `node scripts/vibe.mjs hook session-start`（Codex 的 hook 处理器没有 `args` 字段），只依赖 Node 一种运行时，stdout 只输出纯 ASCII JSON。hook 失败时会话照常进行。
 
 ## D-108：构建产物入库
 

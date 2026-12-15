@@ -370,14 +370,17 @@ test("CLI: doctor reports whether Codex has trusted this plugin's SessionStart h
   assert.equal(untrusted?.status, "warn");
   assert.match(untrusted?.detail ?? "", /no \[hooks\.state\] entry/u);
 
-  // A config.toml carrying this plugin's trust record (M0 probe key shape).
-  await writeFile(
-    join(codexHome, "config.toml"),
-    '[hooks.state."vibe-coding@vibe-coding-codex:hooks.json:SessionStart:0:0"]\ntrusted_hash = "x"\ntrusted_content_hash = "y"\n',
-  );
-  const trusted = hookTrust();
-  assert.equal(trusted?.status, "pass");
-  assert.match(trusted?.detail ?? "", /records a trust decision/u);
-  assert.equal(trusted?.remediation, undefined);
+  // A config.toml carrying this plugin's trust record. Real Codex 0.176 writes the event as
+  // `session_start`; the M0 probe-era shape used `SessionStart`. Both must be recognized.
+  for (const event of ["session_start", "SessionStart"]) {
+    await writeFile(
+      join(codexHome, "config.toml"),
+      `[hooks.state."vibe-coding@vibe-coding-codex:hooks.json:${event}:0:0"]\ntrusted_hash = "x"\ntrusted_content_hash = "y"\n`,
+    );
+    const trusted = hookTrust();
+    assert.equal(trusted?.status, "pass", `trust record with event ${event} is recognized`);
+    assert.match(trusted?.detail ?? "", /records a trust decision/u);
+    assert.equal(trusted?.remediation, undefined);
+  }
 });
 

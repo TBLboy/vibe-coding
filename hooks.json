@@ -5,8 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": ["./scripts/vibe.mjs", "hook", "session-start"],
+            "command": "node ./scripts/vibe.mjs hook session-start",
             "timeout": 3
           }
         ]
