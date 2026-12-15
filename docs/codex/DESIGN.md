@@ -62,7 +62,7 @@ M0/P0 实测的完整 hook 事件集（`codex-cli 0.176.0-alpha.10`）：`PreToo
 |---|---|---|---|---|
 | 1 | 插件清单 | `.codex-plugin/plugin.json` | 否 | `name`/`version: 1.0.0`/`skills`/`hooks`/`interface`；`interface.longDescription` 是事实描述，不含推广措辞（项目"无营销文案"约定） |
 | 2 | marketplace 定义 | `.agents/plugins/marketplace.json` | 否 | Codex 特有的第二份清单，Claude 版没有对应物；`source.path` 必须是相对路径且被 marketplace 根目录树包含，绝对路径或根外路径会被 `codex plugin list` 静默过滤（P0 探针发现） |
-| 3 | SessionStart hook | `hooks.json`（插件根目录，非 `hooks/` 子目录，D-04） | — | 单条 shell 命令字符串调用 `node ./scripts/vibe.mjs hook session-start`（Codex hook 处理器没有 `args` 字段，P8 修正）；跨版本字节稳定，有 SHA-256 守护测试（当前固定值 `14f8b90d79245d3dd349839a3b98a5576657df87710b3c1efeb4f234db8d8014`） |
+| 3 | SessionStart hook | `hooks.json`（插件根目录，非 `hooks/` 子目录，D-04） | — | 单条 shell 命令字符串调用 `node "$PLUGIN_ROOT/scripts/vibe.mjs" hook session-start`（Codex hook 处理器没有 `args` 字段，且 hook 进程 cwd 是会话工作目录而非插件根，P8 实测修正）；跨版本字节稳定，有 SHA-256 守护测试（当前固定值 `1faa05f69ea46a18f4173f76abbd9dc4ae75fc1ce156709e61fec4dd9f526677`） |
 | 4 | 会话约定 | `context/protocol.md` | 仅 Vibe 工程 | 全文见 §5；只在 `startup`/`clear`/`compact` 三个 source 注入（§8.4 裁决） |
 | 5 | 压缩尾注 | `context/compact-tail.md` | 仅压缩后 | 载体是 SessionStart 的 `source=compact`（宿主二进制符号确认，规格 §8.1），不需要另找机制；全文见 §5 |
 | 6 | 5 个 Skill | `skills/*/SKILL.md` | 名称与描述 | 调用约定见 §3.1 第 4 条 |
@@ -248,11 +248,11 @@ node "<plugin root>/scripts/vibe.mjs" task get --input - <<'JSON'
 ## 8 Hook 行为
 
 **入口**
-- `hooks.json` 位于插件根目录，不在 `hooks/` 子目录（D-04，P2 实施期间依据本机真实已装插件 `figma` 的证据修订，详见规格 §8.2 补记）。Codex 的 hook 处理器只接受**单条 shell 命令字符串**，没有 `args` 字段（P8 真机验收实测：带 `args` 的写法每次都报 `hook: SessionStart Failed`，改成单字符串后 `hook: SessionStart Completed` 并成功注入）：
+- `hooks.json` 位于插件根目录，不在 `hooks/` 子目录（D-04，P2 实施期间依据本机真实已装插件 `figma` 的证据修订，详见规格 §8.2 补记）。Codex 的 hook 处理器只接受**单条 shell 命令字符串**，没有 `args` 字段；且 hook 进程的 cwd 是**会话工作目录**，不是插件根（P8 真机验收实测：同一命令在插件源码目录里成功、在别的 Vibe 工程里失败，证伪了 P2 从 figma 相对路径推断出的"cwd 即插件根"）。因此命令经 `$PLUGIN_ROOT` 环境变量定位脚本——该变量由 Codex 注入 hook 进程（M0 探针 #6 与二进制符号双重确认，P8 亦实测生效）：
   ```json
-  {"type": "command", "command": "node ./scripts/vibe.mjs hook session-start", "timeout": 3}
+  {"type": "command", "command": "node \"$PLUGIN_ROOT/scripts/vibe.mjs\" hook session-start", "timeout": 3}
   ```
-  不使用 `${CLAUDE_PLUGIN_ROOT}` 模板变量（§3.1 第 4 条）；命令里的相对路径依据是 hook 进程的 cwd 即插件根（由 `figma` 插件样本佐证）。跨版本字节稳定，有 SHA-256 守护测试守住这份文件本身不被意外改动（改动会导致用户需要重新信任，见下）。
+  不使用 `${CLAUDE_PLUGIN_ROOT}` 模板替换（§3.1 第 4 条）——`$PLUGIN_ROOT` 是 shell 层的环境变量展开，不是宿主模板替换。跨版本字节稳定，有 SHA-256 守护测试守住这份文件本身不被意外改动（改动会导致用户需要重新信任，见下）。
 - `hook session-start` 是 CLI 的只读子命令：只读本地状态，不拿锁，不迁移，不拉起 daemon，不联网，目标耗时 1 秒以内。
 
 **Hook 信任门**（§3.1 第 3 条，Claude Code 没有）
