@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 import { buildIdentity } from "../build-info.js";
 import { stateHome } from "./device-state.js";
 /** Own label: never shared with a sync service of another host plugin. */
-export const MACOS_SERVICE_LABEL = "com.vibe-coding.claude.syncd";
-export const WINDOWS_TASK_NAME = "VibeCodingClaudeSyncd";
+export const MACOS_SERVICE_LABEL = "com.vibe-coding.codex.syncd";
+export const WINDOWS_TASK_NAME = "VibeCodingCodexSyncd";
 function defaultExec(file, args, options) {
     return execFileSync(file, args, {
         encoding: "utf8",

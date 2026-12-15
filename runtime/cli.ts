@@ -6,8 +6,8 @@ import { asciiJson, readHookPayload, sessionStart } from "./session-start.ts";
 import { applyReview, getTask, startTask, transitionTaskCli } from "./task.ts";
 import { workbenchOperation } from "./workbench/api.ts";
 
-/** Must equal the version in .claude-plugin/plugin.json and package.json; the build checks it. */
-const VERSION = "0.1.2";
+/** Must equal the version in .codex-plugin/plugin.json and package.json; the build checks it. */
+const VERSION = "1.0.0";
 
 const OPTIONAL_INPUT_COMMANDS = new Set([
   "workbench.status",
@@ -24,7 +24,7 @@ const PROJECT_ACTIONS = new Set(["inspect", "check-index", "prepare-init", "appl
 
 export function cliHelp(): string {
   return [
-    `Vibe Coding CLI ${VERSION} for Claude Code`,
+    `Vibe Coding CLI ${VERSION} for Codex`,
     "",
     "Usage:",
     '  node scripts/vibe.mjs <group> <command> [--input <json-file> | --input -]',
@@ -56,8 +56,8 @@ export function cliHelp(): string {
     "",
     "Environment:",
     "  WORKBENCH_URL, WORKBENCH_KEY                 Defaults for connect. A Key the user provides may be used once; never write it to .vibe/, a Task, a log or a reply.",
-    "  VIBE_STATE_HOME                              Device state root. Default: <CLAUDE_CONFIG_DIR or ~/.claude>/vibe-worklog",
-    "  CLAUDE_CONFIG_DIR                            Where the default state root lives",
+    "  VIBE_STATE_HOME                              Device state root. Default: <CODEX_HOME or ~/.codex>/vibe-worklog",
+    "  CODEX_HOME                                   Where the default state root lives",
     "  VIBE_WORKBENCH_LAUNCHD_DIR                   Directory for the launchd plist (diagnostics and tests)",
     "  VIBE_WORKBENCH_SYNCD_SCRIPT                  Entry script of the sync service (diagnostics and tests)",
     "  VIBE_WORKBENCH_CONNECT_BUDGET_MS             Connect budget in ms (default 120000)",

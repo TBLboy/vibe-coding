@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix='vibe-schema-') as temp:
     base = Path(temp)
     project = base / 'project'
     project.mkdir()
-    env = dict(os.environ, CLAUDE_CONFIG_DIR=str(base / 'home'), NODE_OPTIONS='')
+    env = dict(os.environ, CODEX_HOME=str(base / 'home'), NODE_OPTIONS='')
     data = base / 'input.json'
     def run(group, action, args):
         data.write_text(json.dumps({'workspaceRoot': str(project), **args}), encoding='utf-8')

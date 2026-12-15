@@ -51,7 +51,7 @@ test("balanced Task completes after implementation and verification", async (t) 
   assert.equal(current.task.status, "completed");
   assert.equal(current.task.phase, "complete");
   const fetched = await getTask({ workspaceRoot: root, taskId: current.task.id });
-  assert.equal(fetched.ownership, "claude-owned");
+  assert.equal(fetched.ownership, "codex-owned");
   assert.equal(fetched.writable, true);
 });
 
@@ -76,7 +76,7 @@ test("a Task start receipt failure rolls back the new Task file", async (t) => {
   await assert.rejects(() => getTask({ workspaceRoot: root, taskId: "vibe-receipt-failure-20261208" }), /not found/i);
 });
 
-test("an external Task is readable but cannot be transitioned without a Claude Code ownership receipt", async (t) => {
+test("an external Task is readable but cannot be transitioned without a Codex ownership receipt", async (t) => {
   const root = await setupProject(t);
   const external = createTask({ id: "vibe-external-20261208", title: "External", goal: "Stay read-only", doneWhen: ["one check"], policy: "balanced" });
   const taskFile = join(root, ".vibe", "tasks", `${external.id}.json`);
@@ -86,7 +86,7 @@ test("an external Task is readable but cannot be transitioned without a Claude C
   assert.equal(fetched.writable, false);
   await assert.rejects(
     () => transitionTaskCli({ workspaceRoot: root, taskId: external.id, expectedTaskDigest: fetched.taskDigest, event: { type: "begin_implementation" } }),
-    /This Task has no Claude Code ownership receipt/,
+    /This Task has no Codex ownership receipt/,
   );
   assert.equal(await readTaskReceipt(root, external.id), null, "an external Task has no device-private receipt");
 });
@@ -165,7 +165,7 @@ test("orphan temporary files do not overwrite or hide the committed Task", async
   const fetched = await getTask({ workspaceRoot: root, taskId: started.task.id });
   assert.equal(fetched.task.id, started.task.id);
   assert.equal(fetched.taskDigest, started.taskDigest);
-  assert.equal(fetched.ownership, "claude-owned");
+  assert.equal(fetched.ownership, "codex-owned");
 });
 
 test("begin_verification always requires a trusted scope and recomputes evidence locally", async (t) => {

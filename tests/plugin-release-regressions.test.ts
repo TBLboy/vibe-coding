@@ -44,7 +44,7 @@ test("owned evidence is readable from a subdirectory; completion requires origin
   current = await step({ type: "begin_implementation" });
   current = await step({ type: "begin_verification", scope: { kind: "files" }, evidence: { paths: ["AGENTS.md"] } });
   const fetched = await getTask({ workspaceRoot: child, taskId: current.task.id });
-  assert.equal(fetched.taskDigest, current.taskDigest); assert.equal(fetched.ownership, "claude-owned");
+  assert.equal(fetched.taskDigest, current.taskDigest); assert.equal(fetched.ownership, "codex-owned");
   await assert.rejects(() => step({ type: "verification_passed", summary: "read", checks: ["fixture"] }, child), /stale|execution root/i);
   current = await step({ type: "verification_passed", summary: "read", checks: ["fixture"] });
   assert.equal(current.task.status, "completed");

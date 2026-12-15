@@ -1,9 +1,9 @@
 {
-  "name": "vibe-coding-claude",
+  "name": "vibe-coding-codex",
   "private": true,
-  "version": "0.1.2",
+  "version": "1.0.0",
   "type": "module",
-  "description": "Vibe Coding plugin for Claude Code.",
+  "description": "Vibe Coding plugin for Codex.",
   "engines": {
     "node": ">=22.6.0"
   },

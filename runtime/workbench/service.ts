@@ -8,8 +8,8 @@ import { buildIdentity, type BuildIdentity } from "../build-info.ts";
 import { stateHome } from "./device-state.ts";
 
 /** Own label: never shared with a sync service of another host plugin. */
-export const MACOS_SERVICE_LABEL = "com.vibe-coding.claude.syncd";
-export const WINDOWS_TASK_NAME = "VibeCodingClaudeSyncd";
+export const MACOS_SERVICE_LABEL = "com.vibe-coding.codex.syncd";
+export const WINDOWS_TASK_NAME = "VibeCodingCodexSyncd";
 
 export type ExecRunner = (file: string, args: string[], options?: { env?: NodeJS.ProcessEnv }) => string;
 

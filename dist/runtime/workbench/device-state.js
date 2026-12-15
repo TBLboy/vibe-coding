@@ -8,15 +8,20 @@ import { assertId } from "../../shared/team-contracts/binding.js";
 const TYPE = /^[a-z][a-z0-9-]{0,63}$/u;
 const KEY = /^[A-Za-z0-9_-]{32}$/u;
 /**
+ * The Codex config directory. `CODEX_HOME` is the explicit override, same
+ * variable Codex itself reads; default is `~/.codex`.
+ */
+export function codexHome(env = process.env) {
+    return resolve(env.CODEX_HOME?.trim() || join(homedir(), '.codex'));
+}
+/**
  * Device-private state root. Isolated per host: this plugin keeps its own
  * Workbench state and never reads or infers another host's state directory.
  * `VIBE_STATE_HOME` is the explicit override (used by tests and by the daemon).
  */
 export function stateHome(env = process.env) {
     const override = env.VIBE_STATE_HOME?.trim();
-    const base = override
-        ? resolve(override)
-        : join(resolve(env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), '.claude')), 'vibe-worklog');
+    const base = override ? resolve(override) : join(codexHome(env), 'vibe-worklog');
     return canonicalize(base);
 }
 /** Resolve the existing part of a path once, so symlinks never reach a state file. */

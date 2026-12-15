@@ -14,7 +14,7 @@ export interface ReviewReceipt {
 
 export interface TaskReceipt {
   version: 1;
-  owner: "claude";
+  owner: "codex";
   memoryRootDigest: string;
   taskId: string;
   policy: Mode;
@@ -35,7 +35,7 @@ export function taskReceiptPath(memoryRoot: string, taskId: string): string {
 function validateReceipt(value: unknown): value is TaskReceipt {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const receipt = value as Record<string, unknown>;
-  if (receipt.version !== 1 || receipt.owner !== "claude" || typeof receipt.memoryRootDigest !== "string" || typeof receipt.taskId !== "string" || typeof receipt.policy !== "string" || typeof receipt.taskDigest !== "string") return false;
+  if (receipt.version !== 1 || receipt.owner !== "codex" || typeof receipt.memoryRootDigest !== "string" || typeof receipt.taskId !== "string" || typeof receipt.policy !== "string" || typeof receipt.taskDigest !== "string") return false;
   if (!["fast", "balanced", "strict"].includes(receipt.policy)) return false;
   if (receipt.review !== undefined) {
     const review = receipt.review as Record<string, unknown> | null;
@@ -70,7 +70,7 @@ export async function writeTaskReceiptForRoot(memoryRoot: string, receipt: {
 }): Promise<TaskReceipt> {
   const full: TaskReceipt = {
     version: 1,
-    owner: "claude",
+    owner: "codex",
     memoryRootDigest: memoryRootDigest(memoryRoot),
     taskId: receipt.taskId,
     policy: receipt.policy,

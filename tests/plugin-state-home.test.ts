@@ -13,16 +13,16 @@ async function temp(t: { after: (fn: () => unknown) => unknown }) {
   return dir;
 }
 
-test("the default state root lives under the Claude Code config directory", async (t) => {
+test("the default state root lives under the Codex config directory", async (t) => {
   const configDir = await temp(t);
-  assert.equal(stateHome({ CLAUDE_CONFIG_DIR: configDir }), join(await realpath(configDir), "vibe-worklog"));
-  assert.equal(stateHome({}), join(await realpath(homedir()), ".claude", "vibe-worklog"));
+  assert.equal(stateHome({ CODEX_HOME: configDir }), join(await realpath(configDir), "vibe-worklog"));
+  assert.equal(stateHome({}), join(await realpath(homedir()), ".codex", "vibe-worklog"));
 });
 
 test("VIBE_STATE_HOME overrides the default; no other host's variable is read", async (t) => {
   const base = await temp(t);
   const override = join(base, "elsewhere");
-  assert.equal(stateHome({ CLAUDE_CONFIG_DIR: join(base, "config"), VIBE_STATE_HOME: override }), join(await realpath(base), "elsewhere"));
+  assert.equal(stateHome({ CODEX_HOME: join(base, "config"), VIBE_STATE_HOME: override }), join(await realpath(base), "elsewhere"));
 });
 
 test("the state root is canonicalized once, so symlinks never reach a state file", async (t) => {

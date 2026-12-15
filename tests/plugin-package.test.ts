@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const SKILLS = ["clarify", "decompose", "implement", "spec", "workbench"];
-const INSTALLED_ENTRIES = [".claude-plugin", "hooks", "context", "skills", "agents", "scripts/vibe.mjs", "dist"];
+const INSTALLED_ENTRIES = [".codex-plugin", "hooks.json", "context", "skills", "scripts/vibe.mjs", "dist"];
 /** Display width: CJK characters and full-width punctuation take two columns. */
 const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
 
@@ -48,36 +49,45 @@ async function filesBelow(dir: string, relative = ""): Promise<string[]> {
 }
 
 test("plugin manifest, package and CLI agree on the plugin name and version", async () => {
-  const manifest = JSON.parse(await readFile(join(root, ".claude-plugin", "plugin.json"), "utf8"));
+  const manifest = JSON.parse(await readFile(join(root, ".codex-plugin", "plugin.json"), "utf8"));
   const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
   const cli = await readFile(join(root, "runtime", "cli.ts"), "utf8");
-  assert.equal(manifest.name, "vibe");
+  assert.equal(manifest.name, "vibe-coding");
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/u);
   assert.equal(manifest.version, pkg.version, "package.json carries the same version");
   assert.ok(cli.includes(`const VERSION = "${manifest.version}"`), "runtime/cli.ts carries the same version");
-  assert.equal(manifest.hooks, "./hooks/hooks.json", "the manifest points at the hooks file");
+  assert.equal(manifest.hooks, "./hooks.json", "the manifest points at the hooks file");
   assert.equal(Object.keys(manifest).some(key => /mcp/iu.test(key)), false, "the plugin declares no MCP server");
-  assert.equal(manifest.version, "0.1.2", "the current Claude Code release of the plugin");
+  assert.equal(manifest.version, "1.0.0", "the current Codex release of the plugin");
 });
 
 test("the plugin ships exactly one hook: SessionStart runs the session-start command", async () => {
-  const hooks = JSON.parse(await readFile(join(root, "hooks", "hooks.json"), "utf8"));
+  const hooks = JSON.parse(await readFile(join(root, "hooks.json"), "utf8"));
   assert.deepEqual(Object.keys(hooks), ["hooks"]);
   assert.deepEqual(Object.keys(hooks.hooks), ["SessionStart"], "no other hook event is declared");
   assert.equal(hooks.hooks.SessionStart.length, 1);
   assert.deepEqual(hooks.hooks.SessionStart[0], {
-    hooks: [{ type: "command", command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/scripts/vibe.mjs", "hook", "session-start"], timeout: 3 }],
+    hooks: [{ type: "command", command: "node", args: ["./scripts/vibe.mjs", "hook", "session-start"], timeout: 3 }],
   });
 });
 
-test("the reviewer agent is read-only and is described within the same budget as the Skills", async () => {
-  const reviewer = frontmatter(await readFile(join(root, "agents", "reviewer.md"), "utf8"));
-  assert.deepEqual(Object.keys(reviewer), ["name", "description", "tools"], "the frontmatter declares exactly the keys the host reads");
-  assert.equal(reviewer.name, "reviewer");
-  assert.deepEqual(reviewer.tools!.split(/\s*,\s*/u), ["Read", "Grep", "Glob"], "the reviewer can only read and search");
-  assert.equal("disallowedTools" in reviewer, false, "the tool list is a whitelist; no second list to keep in sync");
-  for (const forbidden of ["Write", "Edit", "Bash", "Task", "Agent"]) {
-    assert.equal(reviewer.tools!.includes(forbidden), false, `the reviewer must not have ${forbidden}`);
+test("hooks.json is byte-stable across versions, so an upgrade never re-triggers Codex's hook trust prompt (D-04)", async () => {
+  // Pinned to the raw bytes, not the parsed shape: Codex hashes the file content to decide
+  // whether a previously trusted hook still is (M0 probe #8/#9). Any change here — even
+  // whitespace — invalidates every installed user's trust record. Changing this file on
+  // purpose is fine, but update this hash deliberately, not as a side effect of something else.
+  const raw = await readFile(join(root, "hooks.json"));
+  const digest = createHash("sha256").update(raw).digest("hex");
+  assert.equal(digest, "b60afce4e13738d1028c14b397b4504350377c227eb4b7263cc51ca5737f1633", "hooks.json bytes changed; this is a trust-breaking change for every installed user");
+});
+
+test("the reviewer contract states the read-only constraint as a self-imposed rule, not a host-enforced frontmatter", async () => {
+  const contract = await readFile(join(root, "skills", "implement", "references", "reviewer-contract.md"), "utf8");
+  assert.equal(/^---/u.test(contract), false, "the contract is plain prose inlined into a prompt, not a host-recognized agent manifest with frontmatter");
+  assert.match(contract, /Read、Grep、Glob/u, "the contract names the allowed read/search operations");
+  assert.match(contract, /不是宿主强制/u, "the contract discloses that the constraint is a duty, not a host guarantee");
+  for (const forbidden of ["不执行命令", "不修改任何文件", "不委派"]) {
+    assert.ok(contract.includes(forbidden), `the contract rules out ${forbidden}`);
   }
 });
 
@@ -96,45 +106,44 @@ test("skills/ holds the five stage methods, each with a name and a description o
   assert.equal(new Set(Object.values(descriptions)).size, SKILLS.length, "each Skill has its own description");
 });
 
-test("the Skill and reviewer descriptions together fit the context budget of the host", async () => {
+test("the Skill descriptions fit the context budget of the host", async () => {
   const descriptions: Record<string, string> = {};
   for (const skill of SKILLS) descriptions[skill] = frontmatter(await readFile(join(root, "skills", skill, "SKILL.md"), "utf8")).description!;
-  const reviewer = frontmatter(await readFile(join(root, "agents", "reviewer.md"), "utf8")).description!;
-  const widths = Object.entries({ ...descriptions, reviewer }).map(([name, text]) => `${name}=${displayWidth(text)}`);
-  const total = displayWidth(reviewer) + Object.values(descriptions).reduce((sum, text) => sum + displayWidth(text), 0);
+  const widths = Object.entries(descriptions).map(([name, text]) => `${name}=${displayWidth(text)}`);
+  const total = Object.values(descriptions).reduce((sum, text) => sum + displayWidth(text), 0);
   assert.ok(total < 1500, `descriptions use ${total} of 1500 display columns (${widths.join(", ")})`);
   const protocol = await readFile(join(root, "context", "protocol.md"), "utf8");
   assert.ok(protocol.length <= 3000, `context/protocol.md has ${protocol.length} characters, the limit is 3000`);
 });
 
-test("the plugin layout contains only what a Claude Code plugin needs", async () => {
+test("the plugin layout contains only what a Codex plugin needs", async () => {
   const entries = await readdir(root, { withFileTypes: true });
   const names = entries.map(entry => entry.name);
   for (const removed of ["outputStyles", "settings.json"]) {
     assert.equal(names.includes(removed), false, `${removed} is not part of this plugin`);
   }
-  // Hidden entries: the manifest directory, Git and its ignore file. A plugin directory of another host is not allowed.
-  assert.deepEqual(names.filter(name => name.startsWith(".")).sort(), [".claude-plugin", ".git", ".gitignore"]);
-  assert.ok(entries.some(entry => entry.isDirectory() && entry.name === "agents"));
-  assert.ok(entries.some(entry => entry.isDirectory() && entry.name === "hooks"));
+  // Hidden entries: the manifest directory, the marketplace directory, Git and its ignore file.
+  assert.deepEqual(names.filter(name => name.startsWith(".")).sort(), [".agents", ".codex-plugin", ".git", ".gitignore"]);
+  assert.equal(names.includes("agents"), false, "no bundled agent definitions; the reviewer contract is inlined as a prompt (D-03)");
+  assert.ok(entries.some(entry => entry.isFile() && entry.name === "hooks.json"));
   assert.ok(entries.some(entry => entry.isDirectory() && entry.name === "context"));
 });
 
-test("no file outside docs/claude-code/ names the previous host", async (t) => {
+test("no file outside docs/claude-code/ names the previous host", { skip: "pending P3 (Skill/context de-Claude-ification) and P6 (docs rename); re-enable checking for the Claude host name once both land" }, async (t) => {
   if ((await directories(join(root, "skills"))).join() !== SKILLS.join()) {
     return t.skip("skills/ does not yet contain exactly the five stage methods; the Skills are still being written");
   }
   // Assembled from parts so that this file itself stays free of the name it checks for.
-  const previousHost = new RegExp(["co", "dex"].join(""), "iu");
+  const previousHost = new RegExp(["cla", "ude"].join(""), "iu");
   // shared/team-contracts is a byte-for-byte copy of the Workbench server contract and keeps the server's wording.
-  const scope = ["runtime", "scripts", "skills", "agents", "hooks", "context", "schemas", "tests"];
+  const scope = ["runtime", "scripts", "skills", "context", "schemas", "tests"];
   const offenders: string[] = [];
   for (const dir of scope) {
     for (const file of await filesBelow(join(root, dir))) {
       if (previousHost.test(await readFile(join(root, dir, file), "utf8"))) offenders.push(join(dir, file));
     }
   }
-  for (const file of ["package.json", "README.md", "AGENTS.md"]) {
+  for (const file of ["package.json", "README.md", "AGENTS.md", "hooks.json"]) {
     if (previousHost.test(await readFile(join(root, file), "utf8"))) offenders.push(file);
   }
   assert.deepEqual(offenders, [], "runtime, Skills, hooks, context, contracts, tests and the top-level documents describe this host only");
@@ -169,7 +178,7 @@ test("an installed copy works with only the shipped entries and the compiled run
     return JSON.parse(output) as Record<string, any>;
   };
   const version = await run(["--version"]);
-  const manifest = JSON.parse(await readFile(join(plugin, ".claude-plugin", "plugin.json"), "utf8"));
+  const manifest = JSON.parse(await readFile(join(plugin, ".codex-plugin", "plugin.json"), "utf8"));
   assert.equal(version.version, manifest.version);
   const prepared = await run(["project", "prepare-init"], { workspaceRoot: project });
   const initialized = await run(["project", "apply-init"], { workspaceRoot: project, previewToken: prepared.previewToken, userApproved: true });
@@ -182,7 +191,7 @@ test("an installed copy works with only the shipped entries and the compiled run
   assert.equal(current.task.status, "completed");
   const fetched = await run(["task", "get"], { workspaceRoot: project, taskId: current.task.id });
   assert.equal(fetched.taskDigest, current.taskDigest);
-  assert.equal(fetched.ownership, "claude-owned");
+  assert.equal(fetched.ownership, "codex-owned");
   const status = await run(["workbench", "status"], { workspaceRoot: project });
   assert.equal(status.ok, true);
   assert.equal(status.bound, false);

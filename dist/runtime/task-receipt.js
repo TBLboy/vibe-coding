@@ -16,7 +16,7 @@ function validateReceipt(value) {
     if (!value || typeof value !== "object" || Array.isArray(value))
         return false;
     const receipt = value;
-    if (receipt.version !== 1 || receipt.owner !== "claude" || typeof receipt.memoryRootDigest !== "string" || typeof receipt.taskId !== "string" || typeof receipt.policy !== "string" || typeof receipt.taskDigest !== "string")
+    if (receipt.version !== 1 || receipt.owner !== "codex" || typeof receipt.memoryRootDigest !== "string" || typeof receipt.taskId !== "string" || typeof receipt.policy !== "string" || typeof receipt.taskDigest !== "string")
         return false;
     if (!["fast", "balanced", "strict"].includes(receipt.policy))
         return false;
@@ -50,7 +50,7 @@ export async function readTaskReceipt(memoryRoot, taskId) {
 export async function writeTaskReceiptForRoot(memoryRoot, receipt) {
     const full = {
         version: 1,
-        owner: "claude",
+        owner: "codex",
         memoryRootDigest: memoryRootDigest(memoryRoot),
         taskId: receipt.taskId,
         policy: receipt.policy,

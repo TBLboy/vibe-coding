@@ -7,12 +7,12 @@ import { readFile } from "node:fs/promises";
 import { VibeCliError } from "../runtime/errors.ts";
 import { applyReview } from "../runtime/task.ts";
 
-const reviewer = await readFile(new URL("../agents/reviewer.md", import.meta.url), "utf8");
+const reviewer = await readFile(new URL("../skills/implement/references/reviewer-contract.md", import.meta.url), "utf8");
 
-/** The output example published in agents/reviewer.md, with its placeholders filled. */
+/** The output example published in reviewer-contract.md, with its placeholders filled. */
 function publishedSample(): Record<string, unknown> {
   const block = reviewer.match(/```json\s*\n([\s\S]*?)```/u)?.[1];
-  assert.ok(block, "reviewer.md publishes a JSON example");
+  assert.ok(block, "reviewer-contract.md publishes a JSON example");
   const filled = block
     .replace(/"go \| conditional \| no-go"/gu, '"go"')
     .replace(/"critical \| major \| minor"/gu, '"minor"')
@@ -25,7 +25,7 @@ async function reviewWith(review: unknown): Promise<VibeCliError> {
     workspaceRoot: join(tmpdir(), "vibe-reviewer-contract-missing"),
     taskId: "vibe-demo-1",
     expectedTaskDigest: "x",
-    reviewerAgentId: "vibe:reviewer",
+    reviewerAgentId: "native-subagent-x",
     reviewedTaskDigest: "x",
     reviewedEvidenceDigest: null,
     review: review as never,
@@ -35,10 +35,10 @@ async function reviewWith(review: unknown): Promise<VibeCliError> {
   });
 }
 
-test("reviewer.md restricts the reviewer to read-only tools", () => {
-  const frontmatter = reviewer.match(/^---\n([\s\S]*?)\n---/u)?.[1] ?? "";
-  assert.match(frontmatter, /^tools: Read, Grep, Glob$/mu);
-  assert.doesNotMatch(frontmatter, /disallowedTools/u);
+test("reviewer-contract.md states the read-only constraint as a self-imposed rule, not host-enforced frontmatter", () => {
+  assert.equal(/^---/u.test(reviewer), false, "the contract is plain prose inlined into a sub-agent prompt, not a host-recognized agent manifest");
+  assert.match(reviewer, /Read、Grep、Glob/u);
+  assert.match(reviewer, /不是宿主强制/u, "discloses that Codex has no per-child tool whitelist (D-03)");
 });
 
 test("the published reviewer output passes the shape validation of task apply-review", async (t) => {

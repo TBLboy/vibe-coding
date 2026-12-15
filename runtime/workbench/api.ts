@@ -9,6 +9,7 @@ import { buildIdentity } from "../build-info.ts";
 import { beginDisconnect, clearDisconnect, endDisconnect, resolveProjectRoot } from "./paths.ts";
 import { ensureClientId, loadRegistry, registerWorkspace, unregisterWorkspace } from "./registry.ts";
 import { inspectSyncService, installSyncService, uninstallSyncService } from "./service.ts";
+import { inspectHookTrust } from "./hook-trust.ts";
 import { readSyncdState, stopSyncd, syncdProcessAlive } from "./syncd.ts";
 import { normalizeAssetSummary, readDaemonState, readLastResult, writeLastResult, type SyncSummary } from "./status.ts";
 
@@ -345,10 +346,19 @@ async function probeEndpoint(url: string, headers: Record<string, string>, timeo
 }
 
 /** Command that (re)installs the sync service; executable from a session where the plugin is loaded. */
-export const SERVICE_INSTALL_COMMAND = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/vibe.mjs" workbench service-install';
+export const SERVICE_INSTALL_COMMAND = 'node "${PLUGIN_ROOT}/scripts/vibe.mjs" workbench service-install';
 
 async function doctorOperation(input: Record<string, unknown>) {
   const checks: DoctorCheck[] = [];
+  const hookTrust = await inspectHookTrust();
+  checks.push(hookTrust.trusted
+    ? { name: "hook_trust", status: "pass", detail: hookTrust.detail }
+    : {
+        name: "hook_trust",
+        status: "warn",
+        detail: hookTrust.detail,
+        remediation: "Start a Codex session in this project and accept the \"Trust all hooks\" prompt (or run `codex` interactively once); without that, SessionStart never runs and this plugin's context is never injected.",
+      });
   const service = await inspectSyncService();
   if (!service.supported) {
     checks.push({ name: "os_service", status: "warn", detail: service.detail });

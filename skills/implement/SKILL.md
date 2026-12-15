@@ -19,7 +19,7 @@ description: 工程实施：已获授权改动的影响推导、验证证据、V
 
 ## 2 交付策略与 Vibe Task
 
-Vibe Task 指 `.vibe/tasks` 下的记录，只经插件 CLI 操作，与原生 Task 工具（子 Agent、待办）无关，不手工编辑它的 JSON。
+Vibe Task 指 `.vibe/tasks` 下的记录，只经插件 CLI 操作，与宿主原生的任务或子 Agent 机制无关，不手工编辑它的 JSON。
 
 1. **策略**取 `fast`、`balanced` 或 `strict`，只决定保障深度。尊重用户的明确选择；没有说明时按 `AGENTS.md`；再没有就用 `balanced`。Vibe Task 建立后策略即冻结。
 2. **出现下列任一持久信号就建 Vibe Task**：跨会话的工作、需要恢复、持续阻塞、多个可以独立跟踪的交付、需要持久的验收条件、重要决策、高风险、持久交付物。
@@ -48,10 +48,10 @@ Vibe Task 指 `.vibe/tasks` 下的记录，只经插件 CLI 操作，与原生 T
 
 ## 5 插件 CLI
 
-JSON 经 stdin 传入，用带引号的 heredoc。下文只写各命令的输入字段。
+JSON 经 stdin 传入，用带引号的 heredoc。`<plugin root>` 替换成本插件实际安装目录的绝对路径。下文只写各命令的输入字段。
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/vibe.mjs" task get --input - <<'JSON'
+node "<plugin root>/scripts/vibe.mjs" task get --input - <<'JSON'
 { "workspaceRoot": "<工程的绝对路径>", "taskId": "<Vibe Task 的 ID>" }
 JSON
 ```
@@ -62,7 +62,7 @@ JSON
 - `task start`：`workspaceRoot`；`task` 含 `id`（可选）、`title`、`goal`、`doneWhen`（不重复的非空字符串数组，strict 至少一条）、`policy`、`engineeringRisk`（可选）。
 - `task get`：`workspaceRoot`、`taskId`。返回 `task`、`taskDigest`、`reviewBinding`、`ownership`、`writable`、`nextRequiredAction`。
 - `task transition`：`workspaceRoot`、`taskId`、`expectedTaskDigest`、`event`。`task apply-review` 见第 7 节。
-- 每次变更前先 `task get`，把它的 `taskDigest` 填入 `expectedTaskDigest`。`ownership` 为 `claude-owned` 才能变更；`external` 或 `corrupt` 表示只读，不收编，不重建回执，不强行改写。
+- 每次变更前先 `task get`，把它的 `taskDigest` 填入 `expectedTaskDigest`。`ownership` 为 `codex-owned` 才能变更；`external` 或 `corrupt` 表示只读，不收编，不重建回执，不强行改写。
 - `event.type` 只能是 `begin_implementation`（可带 `risk`）、`begin_verification`、`invalidate_verification`、`record_decision`（带 `decision`）、`verification_passed`、`verification_failed`、`block`（带 `reason`）、`resume`（可带 `phase`、`decision`、`nextAction`）、`cancel`（带 `reason`）。用 `resume`，没有 `resume_blocked`。
 - 新的决定使已有验证失效时，先 `invalidate_verification` 回到 implement。不用它抹掉历史或改写已同意的验收。
 
@@ -82,9 +82,9 @@ JSON
 
 1. 验证通过后，strict 的 Vibe Task 进入 `review` 阶段。实施者不自审。
 2. 交接前运行 `task get`，记下 `reviewBinding.taskDigest` 和 `reviewBinding.evidenceDigest`，后者在没有证据摘要时是 null。
-3. 用 Agent 工具在前台调用 reviewer 子 Agent，不复用实施者，也不复用上一轮的 reviewer。交接内容全部内联：完整 diff、变更文件清单、验证命令与结果、上面两个摘要值。
+3. 创建一个全新的原生子 Agent 来做这次审查，不复用实施者，也不复用上一轮的 reviewer；Codex 没有预先登记的 reviewer 类型，不是选一个已有的子 Agent 身份。把 `references/reviewer-contract.md` 的全文整段内联为这个子 Agent 的 prompt，连同交接内容一起：完整 diff、变更文件清单、验证命令与结果、上面两个摘要值。只读、不执行命令、不改文件、不委派是写进 prompt 的职责约束，Codex 没有 per-child 沙箱或工具白名单参数替你强制执行。
 4. reviewer 只返回一个 JSON 对象：`verdict`（`go`、`conditional` 或 `no-go`）、`findings`、`requiresUserDecision`，以及原样带回的两个摘要值。`go` 时 `findings` 为空且不要求用户决定；否则至少有一条 finding。
-5. 用 `task apply-review` 回写，输入 `workspaceRoot`、`taskId`、`expectedTaskDigest`（最近一次 `task get` 的 `taskDigest`）、`reviewerAgentId`（Agent 工具结果里的 agentId，CLI 只要求非空，不验证审查者身份）、`reviewedTaskDigest`、`reviewedEvidenceDigest`（交接时的值，没有时为 null），以及 `review`（reviewer 返回的 `verdict`、`findings`、`requiresUserDecision`）。
+5. 用 `task apply-review` 回写，输入 `workspaceRoot`、`taskId`、`expectedTaskDigest`（最近一次 `task get` 的 `taskDigest`）、`reviewerAgentId`（创建子 Agent 得到的 agent 标识，CLI 只要求非空，不验证审查者身份）、`reviewedTaskDigest`、`reviewedEvidenceDigest`（交接时的值，没有时为 null），以及 `review`（reviewer 返回的 `verdict`、`findings`、`requiresUserDecision`）。
 6. `go` 表示 Vibe Task 完成。`conditional` 或 `no-go` 时 Vibe Task 回到 implement，只修 finding 指出的问题，重新验证后再次送审，自动修复最多两轮。两轮后仍不通过，或 `requiresUserDecision` 为 true 时，Vibe Task 进入阻塞，把具体的决定和你的建议交给用户。
 7. reviewer 没有正常完成、输出不完整，或带回的摘要值与交接的不一致时，不回写，不自审，不编造裁决。
 

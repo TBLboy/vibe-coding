@@ -8,11 +8,11 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const dist = join(root, "dist");
 
 // The plugin version lives in three places; a mismatch means one of them was forgotten.
-const manifest = JSON.parse(await readFile(join(root, ".claude-plugin", "plugin.json"), "utf8"));
+const manifest = JSON.parse(await readFile(join(root, ".codex-plugin", "plugin.json"), "utf8"));
 const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 const cli = await readFile(join(root, "runtime", "cli.ts"), "utf8");
 if (pkg.version !== manifest.version || !cli.includes(`const VERSION = "${manifest.version}"`)) {
-  throw new Error("Plugin version is inconsistent between .claude-plugin/plugin.json, package.json and runtime/cli.ts");
+  throw new Error("Plugin version is inconsistent between .codex-plugin/plugin.json, package.json and runtime/cli.ts");
 }
 
 // Compile the actual import graph only. The installed plugin is self-contained:

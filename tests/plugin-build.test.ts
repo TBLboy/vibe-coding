@@ -36,7 +36,7 @@ test("the committed dist/ matches the runtime sources (run npm run build after c
   }
   const info = JSON.parse(readFileSync(infoPath, "utf8")) as { version: string; buildHash: string };
   assert.equal(info.buildHash, await sourceDigest(), "dist was built from different runtime sources");
-  assert.equal(info.version, JSON.parse(readFileSync(join(root, ".claude-plugin", "plugin.json"), "utf8")).version);
+  assert.equal(info.version, JSON.parse(readFileSync(join(root, ".codex-plugin", "plugin.json"), "utf8")).version);
   // The plugin installs without a build step, so dist must not depend on removed modules or on TypeScript sources.
   assert.ok(existsSync(join(root, "dist", "runtime", "workbench", "syncd.js")));
   assert.ok(existsSync(join(root, "dist", "runtime", "session-start.js")));

@@ -121,8 +121,8 @@ test("macOS service definition: own label, --state-root, no plugin variables, re
   const installed = await installSyncService({ env, platform: "darwin", nodePath, scriptPath: stable, distDir: null, exec, uid: 501 });
   assert.equal(installed.ok, true);
   assert.equal(installed.manager, "launchd");
-  assert.equal(installed.label, "com.vibe-coding.claude.syncd");
-  assert.equal(MACOS_SERVICE_LABEL, "com.vibe-coding.claude.syncd");
+  assert.equal(installed.label, "com.vibe-coding.codex.syncd");
+  assert.equal(MACOS_SERVICE_LABEL, "com.vibe-coding.codex.syncd");
   assert.equal(installed.scriptPath, stable);
   assert.equal(installed.configPath, macOsPlistPath(env));
   assert.equal(installed.configPath, join(launchdDir, `${MACOS_SERVICE_LABEL}.plist`));
@@ -210,11 +210,11 @@ test("Windows service definition: own task name, --state-root, never forced, and
   const nodePath = "C:\\node\\node.exe";
   const scriptPath = "C:\\vibe\\syncd.js";
 
-  assert.equal(WINDOWS_TASK_NAME, "VibeCodingClaudeSyncd");
+  assert.equal(WINDOWS_TASK_NAME, "VibeCodingCodexSyncd");
   const launcherPath = stableSyncdLauncherPath(env);
   const createArgs = buildWindowsSchtasksCreateArgs({ launcherPath, env });
   assert.deepEqual(createArgs, [
-    "/Create", "/TN", "VibeCodingClaudeSyncd", "/SC", "ONLOGON", "/TR", `"${windowsWscriptPath(env)}" //B //NoLogo "${launcherPath}"`,
+    "/Create", "/TN", "VibeCodingCodexSyncd", "/SC", "ONLOGON", "/TR", `"${windowsWscriptPath(env)}" //B //NoLogo "${launcherPath}"`,
   ], "the task runs the hidden launcher, never node.exe directly");
   assert.equal(createArgs.includes("/F"), false, "an existing task is never overwritten blindly");
   assert.match(renderWindowsLauncher({ nodePath, scriptPath: join(base, "syncd.ts"), stateRoot }), /--experimental-strip-types/u, "a source entry is run with type stripping");
@@ -495,9 +495,12 @@ test("vibe-syncd syncs in real time via SSE, falls back to polling on 404, and r
   await mkdir(projA, { recursive: true });
   await mkdir(projB, { recursive: true });
   const savedHome = process.env.VIBE_STATE_HOME;
+  const savedCodexHome = process.env.CODEX_HOME;
   process.env.VIBE_STATE_HOME = stateHome;
+  process.env.CODEX_HOME = join(base, "codex-home");
   t.after(async () => {
     if (savedHome === undefined) delete process.env.VIBE_STATE_HOME; else process.env.VIBE_STATE_HOME = savedHome;
+    if (savedCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = savedCodexHome;
     await rm(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 

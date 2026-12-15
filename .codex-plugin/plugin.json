@@ -1,0 +1,23 @@
+{
+  "name": "vibe-coding",
+  "version": "1.0.0",
+  "description": "Vibe Coding for Codex: stage methods, .vibe project memory, Vibe Task and Workbench sync.",
+  "author": {
+    "name": "Vibe Coding"
+  },
+  "license": "MIT",
+  "skills": "./skills/",
+  "hooks": "./hooks.json",
+  "interface": {
+    "displayName": "Vibe Coding",
+    "shortDescription": "Stage-gated engineering workflow with project memory and Workbench sync",
+    "longDescription": "Five stage Skills (clarify, spec, decompose, implement, workbench) backed by .vibe project memory, a Vibe Task state machine with evidence-based verification, and Workbench device sync.",
+    "developerName": "Vibe Coding",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ]
+  }
+}

@@ -34,11 +34,11 @@ description: 任务拆解：把已确认的目标（有规格时以其为准）�
 
 ## 3 计划不是 Vibe Task
 
-Vibe Task 指 `.vibe/tasks` 下的记录，只经插件 CLI 操作，与原生 Task 工具（子 Agent、待办）无关。
+Vibe Task 指 `.vibe/tasks` 下的记录，只经插件 CLI 操作，与宿主原生的任务或子 Agent 机制无关。
 
 1. 计划只保存在计划文档里。依赖关系、验证策略写在计划中，不给 Vibe Task 的 JSON 增加字段。
 2. 不为将来的工作预建 Vibe Task，不建占位的 Vibe Task，不改变已冻结的策略，不接管不属于本设备的 Vibe Task。已有属于本设备的 Vibe Task 时恢复它，不重复建立。
-3. 某个条目开始实施并且值得持久跟踪时，再按 `vibe:implement` 的建立条件通过插件 CLI 建立 Vibe Task，带上它的 `goal`、`doneWhen`、策略和经过判断的风险。重要决定和实际的验证结果由实施时记录。
+3. 某个条目开始实施并且值得持久跟踪时，再按 `$implement` 的建立条件通过插件 CLI 建立 Vibe Task，带上它的 `goal`、`doneWhen`、策略和经过判断的风险。重要决定和实际的验证结果由实施时记录。
 
 ## 4 落盘
 

@@ -1,6 +1,6 @@
 ---
 name: workbench
-description: Vibe 工程初始化（生成 .vibe 与 AGENTS.md，不是 CLAUDE.md）、Workbench 连接与绑定、同步状态与冲突处理。
+description: Vibe 工程初始化（生成 .vibe 与 AGENTS.md）、Workbench 连接与绑定、同步状态与冲突处理。
 ---
 
 # Workbench
@@ -9,10 +9,10 @@ description: Vibe 工程初始化（生成 .vibe 与 AGENTS.md，不是 CLAUDE.m
 
 ## 1 调用 CLI
 
-JSON 经 stdin 传入，用带引号的 heredoc。下文只写各命令的输入字段。
+JSON 经 stdin 传入，用带引号的 heredoc。`<plugin root>` 替换成本插件实际安装目录的绝对路径。下文只写各命令的输入字段。
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/vibe.mjs" workbench conflicts --input - <<'JSON'
+node "<plugin root>/scripts/vibe.mjs" workbench conflicts --input - <<'JSON'
 { "workspaceRoot": "<工程的绝对路径>" }
 JSON
 ```
@@ -36,7 +36,7 @@ JSON
 2. `project prepare-init`：可带 `template`，默认 `engineering-dev`。返回 `files` 和 `previewToken`，把文件清单给用户看。
 3. 用户同意后执行 `project apply-init`：加上 `previewToken`（原样带回）、`userApproved: true`，以及与预览一致的 `template`。
 
-初始化生成 `.vibe/`（含 `progress.md`、`requirements/README.md`、`lessons/README.md`、`framework/defects.md`）和 `AGENTS.md`，不生成 `CLAUDE.md`，不覆盖已有文件。用户没有同意时，不传 `userApproved: true`。
+初始化生成 `.vibe/`（含 `progress.md`、`requirements/README.md`、`lessons/README.md`、`framework/defects.md`）和 `AGENTS.md`，不覆盖已有文件。用户没有同意时，不传 `userApproved: true`。
 
 ## 4 连接
 
@@ -44,7 +44,7 @@ JSON
 2. 用户明确提出连接且 Key 已就绪后执行：
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/vibe.mjs" workbench connect --input - <<'JSON'
+node "<plugin root>/scripts/vibe.mjs" workbench connect --input - <<'JSON'
 { "workspaceRoot": "<工程的绝对路径>", "serverUrl": "<https 地址>", "budgetMs": 100000 }
 JSON
 ```
@@ -59,9 +59,9 @@ JSON
 ## 5 同步服务与预算
 
 1. 同步由机器级的后台服务 vibe-syncd 执行，已绑定的工程自动同步。不要循环调用 `workbench sync`。
-2. vibe-syncd 只由 `workbench service-install` 安装。在连接过程中或连接之后向用户说明，取得同意后执行 `node "${CLAUDE_PLUGIN_ROOT}/scripts/vibe.mjs" workbench service-install`。
+2. vibe-syncd 只由 `workbench service-install` 安装。在连接过程中或连接之后向用户说明，取得同意后执行 `node "<plugin root>/scripts/vibe.mjs" workbench service-install`。
 3. 停止某个工程的同步，用 `workbench disconnect`。停止整台机器的同步服务，用 `workbench service-uninstall`。
-4. 卸载本插件之前，先征得用户同意并执行 `node "${CLAUDE_PLUGIN_ROOT}/scripts/vibe.mjs" workbench service-uninstall`。它保留已登记的工作区、凭据和 `.vibe/`。
+4. 卸载本插件之前，先征得用户同意并执行 `node "<plugin root>/scripts/vibe.mjs" workbench service-uninstall`。它保留已登记的工作区、凭据和 `.vibe/`。
 5. `connect` 和 `sync` 的默认预算是 120 秒，与 Bash 工具的默认超时相同。调用时二选一：在输入里传 `"budgetMs": 100000`，或给这次 Bash 调用设置 `timeout: 300000`。
 
 ## 6 同步结果

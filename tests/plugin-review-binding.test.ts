@@ -178,9 +178,9 @@ test("a user-decision verdict blocks immediately without an automatic repair", a
 });
 
 test("the output example published for the reviewer is accepted for a real strict Task, in both of its shapes", async (t) => {
-  const published = await readFile(new URL("../agents/reviewer.md", import.meta.url), "utf8");
+  const published = await readFile(new URL("../skills/implement/references/reviewer-contract.md", import.meta.url), "utf8");
   const example = published.match(/```json\s*\n([\s\S]*?)```/u)?.[1];
-  assert.ok(example, "reviewer.md publishes a JSON example");
+  assert.ok(example, "reviewer-contract.md publishes a JSON example");
   const sample = JSON.parse(example.replaceAll(/"<[^>]*>"/gu, '"x"')) as Record<string, unknown>;
   const run = async (review: Parameters<typeof applyReview>[0]["review"]) => {
     const { root } = await setupStrictReview(t);
@@ -189,7 +189,7 @@ test("the output example published for the reviewer is accepted for a real stric
       workspaceRoot: root,
       taskId: fetched.task.id,
       expectedTaskDigest: fetched.taskDigest,
-      reviewerAgentId: "vibe:reviewer",
+      reviewerAgentId: "native-subagent-x",
       reviewedTaskDigest: fetched.taskDigest,
       reviewedEvidenceDigest: fetched.reviewBinding.evidenceDigest,
       review,
@@ -269,8 +269,8 @@ test("the reviewer identity and the digests it examined live only in the device-
     reviewedEvidenceDigest: fetched.reviewBinding.evidenceDigest,
     verdict: "conditional",
   });
-  assert.equal(receipt?.owner, "claude");
+  assert.equal(receipt?.owner, "codex");
   const reread = await getTask({ workspaceRoot: root, taskId: fetched.task.id });
   assert.equal(JSON.stringify(reread).includes("reviewer-private-identity"), false, "task get never returns the reviewer identity");
-  assert.equal(reread.ownership, "claude-owned");
+  assert.equal(reread.ownership, "codex-owned");
 });

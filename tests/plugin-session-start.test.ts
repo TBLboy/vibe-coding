@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -50,7 +50,7 @@ test("injects the protocol with the memory root substituted, as ASCII-only JSON"
   const base = await fixture(t);
   const project = join(base, "project");
   await makeVibeProject(project);
-  const output = await sessionStart({ cwd: project, source: "resume" });
+  const output = await sessionStart({ cwd: project, source: "clear" });
   assert.ok(output);
   const context = (output.hookSpecificOutput as { additionalContext: string }).additionalContext;
   assert.equal((output.hookSpecificOutput as { hookEventName: string }).hookEventName, "SessionStart");
@@ -63,16 +63,30 @@ test("injects the protocol with the memory root substituted, as ASCII-only JSON"
   assert.deepEqual(JSON.parse(serialized), output, "escaping round-trips");
 });
 
+test("resume and fork never (re-)build the protocol text, since dedup by the host is unconfirmed", async (t) => {
+  const base = await fixture(t);
+  const project = join(base, "project");
+  await makeVibeProject(project);
+  for (const source of ["resume", "fork"]) {
+    const output = await sessionStart({ cwd: project, source });
+    assert.equal(output, null, `${source} produces no output when the memory root matches the workspace root`);
+  }
+  for (const source of ["startup", "clear", "compact"]) {
+    const output = await sessionStart({ cwd: project, source });
+    assert.ok(output && Object.hasOwn(output, "hookSpecificOutput"), `${source} still builds the protocol text`);
+  }
+});
+
 test("a subdirectory resolves to the memory root of its ancestor", async (t) => {
   const base = await fixture(t);
   const root = join(base, "workspace");
   await makeVibeProject(root);
   const sub = join(root, "repo", "src");
   await mkdir(sub, { recursive: true });
-  const output = await sessionStart({ cwd: sub, source: "resume" });
+  const output = await sessionStart({ cwd: sub, source: "clear" });
   const context = (output!.hookSpecificOutput as { additionalContext: string }).additionalContext;
   assert.ok(context.includes(`记忆根：${root}`));
-  assert.match(String(output!.systemMessage), /\/add-dir \S+/u, "points out that the memory root is outside the working directory");
+  assert.match(String(output!.systemMessage), /记忆根 \S+ 不在会话工作目录内/u, "points out that the memory root is outside the working directory");
 });
 
 test("startup announces the memory root; compaction appends the tail", async (t) => {
@@ -96,11 +110,9 @@ test("the search for a memory root never goes above the home directory", async (
   assert.equal(await sessionStart({ cwd: project, source: "startup" }, process.env, { home }), null);
 });
 
-test("plugin subagents such as the reviewer never receive the protocol", async (t) => {
-  const base = await fixture(t);
-  await makeVibeProject(base);
-  assert.equal(await sessionStart({ cwd: base, source: "startup", agent_type: "vibe:reviewer" }), null);
-  assert.ok(await sessionStart({ cwd: base, source: "startup", agent_type: "Explore" }));
+test("plugin subagents such as the reviewer never receive the protocol: the hook is wired only for SessionStart, never SubagentStart", async () => {
+  const hooks = JSON.parse(await readFile(fileURLToPath(new URL("../hooks.json", import.meta.url)), "utf8")) as { hooks: Record<string, unknown> };
+  assert.deepEqual(Object.keys(hooks.hooks), ["SessionStart"], "a reviewer subagent is dispatched through SubagentStart, which this plugin never subscribes to");
 });
 
 test("a linked worktree shares the memory root of the main worktree", async (t) => {
@@ -113,7 +125,7 @@ test("a linked worktree shares the memory root of the main worktree", async (t) 
   await git(main, "commit", "-qm", "init");
   await makeVibeProject(main);
   await git(main, "worktree", "add", "-q", join(base, "linked"), "-b", "linked");
-  const output = await sessionStart({ cwd: join(base, "linked"), source: "resume" });
+  const output = await sessionStart({ cwd: join(base, "linked"), source: "clear" });
   const context = (output!.hookSpecificOutput as { additionalContext: string }).additionalContext;
   assert.ok(context.includes(`记忆根：${main}`));
 });
@@ -170,7 +182,7 @@ test("the CLI hook command is silent without a Vibe project, without a payload, 
   assert.deepEqual(await hook(JSON.stringify({ cwd: join(base, "plain"), source: "startup" }), base), silent);
   assert.deepEqual(await hook("", project), silent);
   assert.deepEqual(await hook("not json", project), silent);
-  assert.deepEqual(await hook(JSON.stringify({ cwd: project, source: "startup", agent_type: "vibe:reviewer" }), project), silent);
+  assert.deepEqual(await hook(JSON.stringify({ cwd: project, source: "resume" }), project), silent, "resume builds neither protocol text nor a message when nothing else applies");
   assert.deepEqual(await hook(JSON.stringify({ cwd: join(base, "missing"), source: "startup" }), base), silent);
 });
 

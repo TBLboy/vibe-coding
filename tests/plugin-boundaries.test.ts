@@ -41,7 +41,7 @@ test("Task receipt is one device-private file per Task and the Task has no host-
   assert.equal(taskReceiptPath(project, started.task.id).startsWith(project + sep), false);
   const receipt = JSON.parse(await readFile(taskReceiptPath(project, started.task.id), "utf8"));
   assert.deepEqual(Object.keys(receipt).sort(), ["memoryRootDigest", "owner", "policy", "taskDigest", "taskId", "version"]);
-  assert.equal(receipt.owner, "claude");
+  assert.equal(receipt.owner, "codex");
   assert.equal(receipt.taskId, started.task.id);
   assert.equal(receipt.taskDigest, started.taskDigest);
   assert.equal(receipt.review, undefined);
@@ -50,7 +50,7 @@ test("Task receipt is one device-private file per Task and the Task has no host-
     assert.ok(!taskKeys.includes(forbidden), `unexpected public Task field: ${forbidden}`);
   }
   // A balanced Task never enters review; the reviewer binding of a strict Task is covered in plugin-review-binding.
-  assert.equal((await getTask({ workspaceRoot: project, taskId: started.task.id })).ownership, "claude-owned");
+  assert.equal((await getTask({ workspaceRoot: project, taskId: started.task.id })).ownership, "codex-owned");
 });
 
 test("public asset writes reject BOM and content over 1 MiB before creating a file", async (t) => {

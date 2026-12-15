@@ -32,7 +32,7 @@ async function fixture(t: TestContext): Promise<Fixture> {
   const stateHome = join(base, "state-home");
   await mkdir(join(project, ".vibe"), { recursive: true });
   t.after(() => rm(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
-  const env = { ...process.env, VIBE_STATE_HOME: stateHome, VIBE_WORKBENCH_LAUNCHD_DIR: join(base, "launchd") };
+  const env = { ...process.env, VIBE_STATE_HOME: stateHome, VIBE_WORKBENCH_LAUNCHD_DIR: join(base, "launchd"), CODEX_HOME: join(base, "codex-home") };
   return { base, project, stateHome, env };
 }
 
@@ -179,7 +179,7 @@ test("CLI: read-only commands start no sync service and write nothing under the 
   const status = runCli(env, base, ["workbench", "status"], { workspaceRoot: project });
   assert.equal(inspected.ok, true);
   assert.equal(fetched.ok, true);
-  assert.equal(fetched.ownership, "claude-owned");
+  assert.equal(fetched.ownership, "codex-owned");
   assert.equal(status.ok, true);
   assert.equal(status.bound, false);
 
@@ -349,3 +349,35 @@ test("CLI: doctor compares the running sync service with the CLI build and point
   assert.equal(syncProcess?.remediation, `Run \`${SERVICE_INSTALL_COMMAND}\` to restart vibe-syncd on the installed build.`);
   assert.ok((outdated.report.remediation as string[]).includes(syncProcess.remediation!), "the remediation is collected at the top level");
 });
+
+test("CLI: doctor reports whether Codex has trusted this plugin's SessionStart hook", { skip: !existsSync(DIST_CLI) }, async (t) => {
+  const f = await fixture(t);
+  const codexHome = join(f.base, "codex-home");
+  const env = { ...f.env, CODEX_HOME: codexHome };
+  const hookTrust = () => (runCli(env, f.base, ["workbench", "doctor"]).checks as Array<{ name: string; status: string; detail: string; remediation?: string }>)
+    .find(item => item.name === "hook_trust");
+
+  // No config.toml at all: never opened a Codex session against this CODEX_HOME.
+  const missing = hookTrust();
+  assert.equal(missing?.status, "warn");
+  assert.match(missing?.detail ?? "", /No .*config\.toml/u);
+  assert.match(missing?.remediation ?? "", /Trust all hooks/u);
+
+  // A config.toml with unrelated content, and no matching [hooks.state] entry.
+  await mkdir(codexHome, { recursive: true });
+  await writeFile(join(codexHome, "config.toml"), "[some_other_section]\nkey = \"value\"\n");
+  const untrusted = hookTrust();
+  assert.equal(untrusted?.status, "warn");
+  assert.match(untrusted?.detail ?? "", /no \[hooks\.state\] entry/u);
+
+  // A config.toml carrying this plugin's trust record (M0 probe key shape).
+  await writeFile(
+    join(codexHome, "config.toml"),
+    '[hooks.state."vibe-coding@vibe-coding-codex:hooks.json:SessionStart:0:0"]\ntrusted_hash = "x"\ntrusted_content_hash = "y"\n',
+  );
+  const trusted = hookTrust();
+  assert.equal(trusted?.status, "pass");
+  assert.match(trusted?.detail ?? "", /records a trust decision/u);
+  assert.equal(trusted?.remediation, undefined);
+});
+

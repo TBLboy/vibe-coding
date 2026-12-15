@@ -16,9 +16,9 @@ test('state home is the explicit override, else <config dir>/vibe-worklog, else 
   const override = join(base, 'device-state');
   assert.equal(stateHome({ VIBE_STATE_HOME: override }), override);
   assert.equal(stateHome({ VIBE_STATE_HOME: `  ${override}  ` }), override, 'the override is trimmed');
-  assert.equal(stateHome({ VIBE_STATE_HOME: '', CLAUDE_CONFIG_DIR: join(base, 'cfg') }), join(base, 'cfg', 'vibe-worklog'));
-  assert.equal(stateHome({ CLAUDE_CONFIG_DIR: join(base, 'cfg') }), join(base, 'cfg', 'vibe-worklog'));
-  assert.equal(stateHome({}), join(homedir(), '.claude', 'vibe-worklog'));
+  assert.equal(stateHome({ VIBE_STATE_HOME: '', CODEX_HOME: join(base, 'cfg') }), join(base, 'cfg', 'vibe-worklog'));
+  assert.equal(stateHome({ CODEX_HOME: join(base, 'cfg') }), join(base, 'cfg', 'vibe-worklog'));
+  assert.equal(stateHome({}), join(homedir(), '.codex', 'vibe-worklog'));
 });
 
 test('the state home is canonicalized once, so a symbolic link never reaches a state file', async (t) => {

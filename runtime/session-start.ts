@@ -9,7 +9,6 @@ import { locateMemoryRoot } from "./project.ts";
 export interface SessionStartInput {
   cwd?: string;
   source?: string;
-  agent_type?: string;
 }
 
 export interface SessionStartOptions {
@@ -40,6 +39,7 @@ function ownsVibeMemory(candidate: string): boolean {
 function contextDir(env: NodeJS.ProcessEnv): string {
   const here = dirname(fileURLToPath(import.meta.url));
   const candidates = [
+    ...(env.PLUGIN_ROOT ? [join(env.PLUGIN_ROOT, "context")] : []),
     ...(env.CLAUDE_PLUGIN_ROOT ? [join(env.CLAUDE_PLUGIN_ROOT, "context")] : []),
     resolve(here, "../context"),
     resolve(here, "../../context"),
@@ -66,8 +66,8 @@ export async function sessionStart(
   env: NodeJS.ProcessEnv = process.env,
   options: SessionStartOptions = {},
 ): Promise<Record<string, unknown> | null> {
-  // The reviewer and other plugin subagents run with their own instructions and must not receive the stage protocol.
-  if (typeof input.agent_type === "string" && input.agent_type.startsWith("vibe:")) return null;
+  // Codex dispatches subagents through a separate SubagentStart event, never SessionStart;
+  // this hook is only wired for SessionStart, so a reviewer subagent never reaches here.
   const cwd = input.cwd;
   if (typeof cwd !== "string" || !cwd.trim() || !isAbsolute(cwd)) return null;
 
@@ -90,16 +90,27 @@ export async function sessionStart(
   if (!location.memoryExists) return null;
 
   const root = location.memoryRoot;
-  let text = (await readProtocolText("protocol.md", env)).split("{ROOT}").join(root);
-  if (input.source === "compact") text += `\n${await readProtocolText("compact-tail.md", env)}`;
+  // Conservative injection scope (undetermined host-side dedup behavior): the protocol text is
+  // only (re-)built on startup/clear/compact, never on resume/fork, so a possible lack of
+  // additionalContext dedup cannot accumulate duplicate copies across a resumed or forked session.
+  // Diagnostics below (conflict, outside-workspace warning) are small one-time notices, not
+  // accumulating text, so they are unaffected by this gate.
+  const skipProtocolText = input.source === "resume" || input.source === "fork";
+  let hookSpecificOutput: { hookEventName: string; additionalContext: string } | undefined;
+  if (!skipProtocolText) {
+    let text = (await readProtocolText("protocol.md", env)).split("{ROOT}").join(root);
+    if (input.source === "compact") text += `\n${await readProtocolText("compact-tail.md", env)}`;
+    hookSpecificOutput = { hookEventName: "SessionStart", additionalContext: text };
+  }
 
   const messages: string[] = [];
   if (input.source === "startup") messages.push(`Vibe · ${root}`);
   if (!inside(location.workspaceRoot, root)) {
-    messages.push(`Vibe：记忆根 ${root} 不在会话工作目录内，写入 .vibe 可能需要授权。可从记忆根启动 Claude Code，或使用 /add-dir ${root}`);
+    messages.push(`Vibe：记忆根 ${root} 不在会话工作目录内，写入 .vibe 可能需要授权。可从记忆根启动 Codex`);
   }
+  if (!hookSpecificOutput && messages.length === 0) return null;
   return {
-    hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text },
+    ...(hookSpecificOutput ? { hookSpecificOutput } : {}),
     ...(messages.length > 0 ? { systemMessage: messages.join("\n") } : {}),
   };
 }

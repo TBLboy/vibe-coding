@@ -1,0 +1,21 @@
+{
+  "name": "vibe-coding-codex",
+  "owner": {
+    "name": "Vibe Coding"
+  },
+  "plugins": [
+    {
+      "name": "vibe-coding",
+      "source": {
+        "source": "local",
+        "path": "."
+      },
+      "description": "Vibe Coding for Codex: stage methods, .vibe project memory, Vibe Task and Workbench sync.",
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}
