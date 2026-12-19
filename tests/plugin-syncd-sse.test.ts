@@ -250,6 +250,14 @@ test("Windows service definition: own task name, --state-root, never forced, and
   const again = await installSyncService(options);
   assert.equal(again.ok, true, "a task of this state root is replaced");
   assert.deepEqual(calls.map(call => call.args[0]), ["/Query", "/End", "/Delete", "/Create", "/Run"], "the owned task is stopped and removed before it is created again");
+
+  // An upgrade from an earlier version keeps the same state root; its task must be replaced, not refused.
+  registered = `"${windowsWscriptPath(env)}" //B //NoLogo "${join(stateRoot, "runtime", "0.0.1", "vibe-syncd.vbs")}"`;
+  calls.length = 0;
+  const upgraded = await installSyncService(options);
+  assert.equal(upgraded.ok, true, "a task from another version under the same state root is this installation's own");
+  assert.deepEqual(calls.map(call => call.args[0]), ["/Query", "/End", "/Delete", "/Create", "/Run"]);
+  registered = `"${windowsWscriptPath(env)}" //B //NoLogo "${launcherPath}"`;
   const status = await inspectSyncService({ env, platform: "win32", exec });
   assert.equal(status.installed, true);
   assert.equal(status.loaded, true);

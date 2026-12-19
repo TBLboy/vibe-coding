@@ -389,7 +389,10 @@ function assertOwnedWindowsTask(exec: ExecRunner, env: NodeJS.ProcessEnv): void 
   try { existing = exec("schtasks", ["/Query", "/TN", WINDOWS_TASK_NAME, "/V", "/FO", "CSV"], { env }); }
   catch { return; }
   const toRun = windowsTaskToRun(existing);
-  if (!toRun || !toRun.includes(stableRuntimeDir(env))) {
+  // Any runtime copy under this state root belongs to this installation, including one
+  // left by an earlier version: an upgrade must replace its task, not refuse it.
+  const runtimeRoot = join(stateHome(env), "runtime");
+  if (!toRun || !toRun.toLowerCase().includes(runtimeRoot.toLowerCase())) {
     throw new Error(`Scheduled task ${WINDOWS_TASK_NAME} belongs to another installation and was left untouched; remove it yourself before installing this service`);
   }
 }
