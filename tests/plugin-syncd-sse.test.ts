@@ -212,10 +212,11 @@ test("Windows service definition: own task name, --state-root, never forced, and
 
   assert.equal(WINDOWS_TASK_NAME, "VibeCodingClaudeSyncd");
   const launcherPath = stableSyncdLauncherPath(env);
-  const createArgs = buildWindowsSchtasksCreateArgs({ launcherPath, env });
+  const taskXmlPath = join(base, "vibe-syncd-task.xml");
+  const createArgs = buildWindowsSchtasksCreateArgs({ xmlPath: taskXmlPath });
   assert.deepEqual(createArgs, [
-    "/Create", "/TN", "VibeCodingClaudeSyncd", "/SC", "ONLOGON", "/TR", `"${windowsWscriptPath(env)}" //B //NoLogo "${launcherPath}"`,
-  ], "the task runs the hidden launcher, never node.exe directly");
+    "/Create", "/TN", "VibeCodingClaudeSyncd", "/XML", taskXmlPath,
+  ], "the task is registered from its XML definition, which runs the hidden launcher");
   assert.equal(createArgs.includes("/F"), false, "an existing task is never overwritten blindly");
   assert.match(renderWindowsLauncher({ nodePath, scriptPath: join(base, "syncd.ts"), stateRoot }), /--experimental-strip-types/u, "a source entry is run with type stripping");
   assert.match(renderWindowsLauncher({ nodePath, scriptPath, stateRoot }), /VIBE_SYNCD_LAUNCHER/u, "the launcher marks its child so the child exits when wscript does");

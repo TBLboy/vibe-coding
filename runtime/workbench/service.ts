@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildIdentity, type BuildIdentity } from "../build-info.ts";
@@ -91,6 +91,13 @@ export function stableSyncdLauncherPath(env: NodeJS.ProcessEnv = process.env, id
 /** `wscript.exe` is a GUI process: launching node through it shows no console window. */
 export function windowsWscriptPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.SystemRoot ?? env.WINDIR ?? "C:\\Windows", "System32", "wscript.exe");
+}
+
+/** The account the logon task runs as: `DOMAIN\user` of whoever installs the service. */
+function windowsUserId(env: NodeJS.ProcessEnv): string {
+  const user = env.USERNAME?.trim() || userInfo().username;
+  const domain = env.USERDOMAIN?.trim();
+  return domain ? `${domain}\\${user}` : user;
 }
 
 function inside(base: string, target: string): boolean {
@@ -206,15 +213,69 @@ export function renderWindowsLauncher(input: { nodePath: string; scriptPath: str
   ].join("\r\n");
 }
 
-export function buildWindowsSchtasksCreateArgs(input: {
+export interface WindowsTaskXmlInput {
   taskName?: string;
   launcherPath: string;
+  userId: string;
   env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * The task definition `schtasks /Create /XML` registers. Beyond the launcher entry it
+ * carries what the default `schtasks /Create` flags leave out: syncd keeps running on
+ * battery and past the 72-hour default limit, a failed run is restarted, and the logon
+ * trigger repeats every five minutes as a self-watchdog — IgnoreNew drops the repeat
+ * while the daemon runs, and the next repeat starts it again after any stop.
+ */
+export function renderWindowsTaskXml(input: WindowsTaskXmlInput): string {
+  const taskName = input.taskName ?? WINDOWS_TASK_NAME;
+  return [
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    "  <RegistrationInfo>",
+    `    <URI>\\${xmlEscape(taskName)}</URI>`,
+    "  </RegistrationInfo>",
+    "  <Principals>",
+    '    <Principal id="Author">',
+    `      <UserId>${xmlEscape(input.userId)}</UserId>`,
+    "      <LogonType>InteractiveToken</LogonType>",
+    "    </Principal>",
+    "  </Principals>",
+    "  <Settings>",
+    "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
+    "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
+    "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
+    "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
+    "    <RestartOnFailure>",
+    "      <Count>3</Count>",
+    "      <Interval>PT1M</Interval>",
+    "    </RestartOnFailure>",
+    "  </Settings>",
+    "  <Triggers>",
+    "    <LogonTrigger>",
+    "      <Repetition>",
+    "        <Interval>PT5M</Interval>",
+    "      </Repetition>",
+    "    </LogonTrigger>",
+    "  </Triggers>",
+    '  <Actions Context="Author">',
+    "    <Exec>",
+    `      <Command>"${xmlEscape(windowsWscriptPath(input.env))}"</Command>`,
+    `      <Arguments>//B //NoLogo "${xmlEscape(input.launcherPath)}"</Arguments>`,
+    "    </Exec>",
+    "  </Actions>",
+    "</Task>",
+    "",
+  ].join("\n");
+}
+
+export function buildWindowsSchtasksCreateArgs(input: {
+  taskName?: string;
+  xmlPath: string;
 }): string[] {
   const taskName = input.taskName ?? WINDOWS_TASK_NAME;
-  const tr = `"${windowsWscriptPath(input.env)}" //B //NoLogo "${input.launcherPath}"`;
   // No /F: an existing task is checked for ownership and deleted first, so the forced overwrite never touches a foreign task.
-  return ["/Create", "/TN", taskName, "/SC", "ONLOGON", "/TR", tr];
+  return ["/Create", "/TN", taskName, "/XML", input.xmlPath];
 }
 
 /**
@@ -389,11 +450,18 @@ export async function installSyncService(options: ServiceOptions = {}): Promise<
     await mkdir(dirname(launcherPath), { recursive: true, mode: 0o700 });
     // UTF-16 LE with BOM keeps non-ASCII profile paths readable to Windows Script Host.
     await writeFile(launcherPath, Buffer.from("\ufeff" + renderWindowsLauncher({ nodePath, scriptPath, stateRoot }), "utf16le"), { mode: 0o600 });
-    const createArgs = buildWindowsSchtasksCreateArgs({ taskName: WINDOWS_TASK_NAME, launcherPath, env });
-    // The ownership check above passed, so the existing task is this installation's own and is replaced.
-    try { exec("schtasks", ["/End", "/TN", WINDOWS_TASK_NAME], { env }); } catch { /* not running */ }
-    try { exec("schtasks", ["/Delete", "/TN", WINDOWS_TASK_NAME, "/F"], { env }); } catch { /* not registered */ }
-    exec("schtasks", createArgs, { env });
+    // Task Scheduler reads the definition as Unicode; the file only feeds this /Create /XML call.
+    const taskXmlPath = join(dirname(launcherPath), "vibe-syncd-task.xml");
+    const taskXml = renderWindowsTaskXml({ taskName: WINDOWS_TASK_NAME, launcherPath, userId: windowsUserId(env), env });
+    await writeFile(taskXmlPath, Buffer.from("\ufeff" + taskXml, "utf16le"), { mode: 0o600 });
+    try {
+      // The ownership check above passed, so the existing task is this installation's own and is replaced.
+      try { exec("schtasks", ["/End", "/TN", WINDOWS_TASK_NAME], { env }); } catch { /* not running */ }
+      try { exec("schtasks", ["/Delete", "/TN", WINDOWS_TASK_NAME, "/F"], { env }); } catch { /* not registered */ }
+      exec("schtasks", buildWindowsSchtasksCreateArgs({ taskName: WINDOWS_TASK_NAME, xmlPath: taskXmlPath }), { env });
+    } finally {
+      await rm(taskXmlPath, { force: true });
+    }
     try { exec("schtasks", ["/Run", "/TN", WINDOWS_TASK_NAME], { env }); } catch { /* will start on logon */ }
     return {
       ok: true,

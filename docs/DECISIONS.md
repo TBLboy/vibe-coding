@@ -30,7 +30,7 @@
 
 **状态：** 已接受
 
-`service-install` 把构建产物复制到 `<状态根>/runtime/<版本>/`，服务定义指向这份副本。安装前核对已有服务定义的归属，不属于本插件时拒绝安装，不卸载、不覆盖。macOS 的服务名是 `com.vibe-coding.claude.syncd`，Windows 的任务名是 `VibeCodingClaudeSyncd`。
+`service-install` 把构建产物复制到 `<状态根>/runtime/<版本>/`，服务定义指向这份副本。安装前核对已有服务定义的归属，不属于本插件时拒绝安装，不卸载、不覆盖。macOS 的服务名是 `com.vibe-coding.claude.syncd`，Windows 的任务名是 `VibeCodingClaudeSyncd`。Windows 任务用 `schtasks /Create /XML` 注册：电池下不停止、无 72 小时运行上限、失败后重启 3 次；登录触发器每 5 分钟重复一次作为自愈看门狗（运行中由 `IgnoreNew` 忽略）。
 
 ## D-106：记忆根只有一个解析器
 
