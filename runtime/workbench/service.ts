@@ -217,15 +217,24 @@ export interface WindowsTaskXmlInput {
   taskName?: string;
   launcherPath: string;
   userId: string;
+  /** Local time without an offset, as Task Scheduler writes StartBoundary. */
+  startBoundary: string;
   env?: NodeJS.ProcessEnv;
+}
+
+/** `StartBoundary` is local time without an offset, as Task Scheduler writes it. */
+function localTaskTime(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
 /**
  * The task definition `schtasks /Create /XML` registers. Beyond the launcher entry it
  * carries what the default `schtasks /Create` flags leave out: syncd keeps running on
- * battery and past the 72-hour default limit, a failed run is restarted, and the logon
- * trigger repeats every five minutes as a self-watchdog — IgnoreNew drops the repeat
- * while the daemon runs, and the next repeat starts it again after any stop.
+ * battery and past the 72-hour default limit, a failed run is restarted, and a repeating
+ * time trigger acts as a self-watchdog — IgnoreNew drops the repeat while the daemon
+ * runs, and the next repeat starts it again after any stop. A logon trigger still starts
+ * the daemon immediately on logon; repetition on that trigger alone schedules nothing.
  */
 export function renderWindowsTaskXml(input: WindowsTaskXmlInput): string {
   const taskName = input.taskName ?? WINDOWS_TASK_NAME;
@@ -252,11 +261,14 @@ export function renderWindowsTaskXml(input: WindowsTaskXmlInput): string {
     "    </RestartOnFailure>",
     "  </Settings>",
     "  <Triggers>",
-    "    <LogonTrigger>",
+    "    <LogonTrigger />",
+    "    <TimeTrigger>",
+    `      <StartBoundary>${xmlEscape(input.startBoundary)}</StartBoundary>`,
     "      <Repetition>",
     "        <Interval>PT5M</Interval>",
+    "        <StopAtDurationEnd>false</StopAtDurationEnd>",
     "      </Repetition>",
-    "    </LogonTrigger>",
+    "    </TimeTrigger>",
     "  </Triggers>",
     '  <Actions Context="Author">',
     "    <Exec>",
@@ -455,7 +467,7 @@ export async function installSyncService(options: ServiceOptions = {}): Promise<
     await writeFile(launcherPath, Buffer.from("\ufeff" + renderWindowsLauncher({ nodePath, scriptPath, stateRoot }), "utf16le"), { mode: 0o600 });
     // Task Scheduler reads the definition as Unicode; the file only feeds this /Create /XML call.
     const taskXmlPath = join(dirname(launcherPath), "vibe-syncd-task.xml");
-    const taskXml = renderWindowsTaskXml({ taskName: WINDOWS_TASK_NAME, launcherPath, userId: windowsUserId(env), env });
+    const taskXml = renderWindowsTaskXml({ taskName: WINDOWS_TASK_NAME, launcherPath, userId: windowsUserId(env), startBoundary: localTaskTime(new Date(Date.now() - 60_000)), env });
     await writeFile(taskXmlPath, Buffer.from("\ufeff" + taskXml, "utf16le"), { mode: 0o600 });
     try {
       // The ownership check above passed, so the existing task is this installation's own and is replaced.

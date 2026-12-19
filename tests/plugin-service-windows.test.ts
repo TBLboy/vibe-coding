@@ -120,13 +120,14 @@ test("the hidden launcher entry is recognized and its interpreter is read back",
 });
 
 test("the task definition keeps sync running on battery, past the default limit, and restarts after any stop", () => {
-  const launcher = "C:\\Users\\u\\vibe-worklog\\runtime\\0.1.3\\vibe-syncd.vbs";
-  const xml = renderWindowsTaskXml({ launcherPath: launcher, userId: "PC\\user" });
+  const launcher = "C:\\Users\\u\\vibe-worklog\\runtime\\0.1.4\\vibe-syncd.vbs";
+  const xml = renderWindowsTaskXml({ launcherPath: launcher, userId: "PC\\user", startBoundary: "2026-12-19T22:58:00" });
   assert.match(xml, /<DisallowStartIfOnBatteries>false<\/DisallowStartIfOnBatteries>/u);
   assert.match(xml, /<StopIfGoingOnBatteries>false<\/StopIfGoingOnBatteries>/u);
   assert.match(xml, /<ExecutionTimeLimit>PT0S<\/ExecutionTimeLimit>/u, "no 72-hour default limit");
   assert.match(xml, /<RestartOnFailure>\s*<Count>3<\/Count>\s*<Interval>PT1M<\/Interval>\s*<\/RestartOnFailure>/u);
-  assert.match(xml, /<LogonTrigger>\s*<Repetition>\s*<Interval>PT5M<\/Interval>\s*<\/Repetition>\s*<\/LogonTrigger>/u, "the repeat acts as a five-minute watchdog");
+  assert.match(xml, /<TimeTrigger>\s*<StartBoundary>2026-12-19T22:58:00<\/StartBoundary>\s*<Repetition>\s*<Interval>PT5M<\/Interval>\s*<StopAtDurationEnd>false<\/StopAtDurationEnd>\s*<\/Repetition>\s*<\/TimeTrigger>/u, "a repeating time trigger is the five-minute watchdog; repetition on the logon trigger alone schedules no next run");
+  assert.match(xml, /<LogonTrigger \/>/u, "logon still starts the daemon immediately");
   assert.match(xml, /<MultipleInstancesPolicy>IgnoreNew<\/MultipleInstancesPolicy>/u, "a repeat never doubles the daemon");
   assert.match(xml, /<Command>"[^"]*wscript\.exe"<\/Command>/u);
   assert.ok(xml.includes(`<Arguments>//B //NoLogo "${launcher}"</Arguments>`), "the task runs the hidden launcher");
