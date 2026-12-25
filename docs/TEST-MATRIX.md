@@ -27,6 +27,7 @@
 | 记忆根只有一个解析器；`project inspect` 与 Workbench 的结论一致；工程初始化先预览后写入 | `plugin-project`、`plugin-workbench`、`memory-root` |
 | 只读命令不启动进程、不写状态；`status` 不登记工程；`disconnect` 注销工程并清除凭据，不停止服务 | `plugin-workbench` |
 | `workbench doctor` 的各项诊断：OS 同步服务状态、hook 信任状态（`hook_trust`，子串匹配 `config.toml` 的 `[hooks.state]`，不做哈希校验）、`vibe-syncd` 进程与构建一致性、已注册工作空间 | `plugin-workbench` |
+| macOS：模拟 launchctl、真实隔离 Node worker；双任务安装与卸载、同版本回滚、权限及不明归属拒绝、心跳失效、代次切换、睡眠宽限和限流 | `plugin-service-macos`、`plugin-syncd-sse`、`plugin-workbench` |
 | 同步服务：新服务名与任务名、`--state-root`、归属检查拒绝时不写入任何内容、稳定副本、单实例、`disconnect` 后不再同步该工程；Windows 本地化输出、去引号命令、隐藏启动器的解析与父进程守卫 | `plugin-syncd-sse`、`plugin-service-windows`、`plugin-workbench`、`workbench-e2e` |
 | 同步的退避、预算重试、文件监听重挂 | `plugin-worker-resilience` |
 | 安装器：`manage-plugin.mjs` 的参数校验（不碰 `codex` 或 OS 服务）；在真实 Codex CLI 可用时，隔离 `CODEX_HOME` 下的完整 `install`/`uninstall` 往返（marketplace add → plugin add → service-install → service-uninstall → plugin remove → marketplace remove） | `plugin-manage-script` |
@@ -43,5 +44,6 @@
 - 修改前客户端以真实宿主安装形态连接 v8 服务端；`asset-compat` 使用冻结源码快照，不是旧宿主进程。
 - 上下文压缩后的 hook 行为、桌面 App（如有）里启动提示行的显示方式。
 - Windows 上的安装、计划任务、路径和编码。
-- 系统服务的真实安装与卸载（测试使用临时目录和真实 launchd/schtasks，但在隔离的 `--state-root`/`CODEX_HOME` 下，不是用户的真实安装）。
+- macOS 真机：在 GUI 登录会话运行 `npm run verify`，有 Codex CLI 时 `plugin-manage-script` 使用独立目录和测试 label 执行真实安装/卸载。模拟测试不能证明当前系统的 `launchctl print` 输出兼容或休眠行为。
+- 手工故障验收：仅在独立测试账号、空白 `CODEX_HOME`、独立 `VIBE_STATE_HOME` 和 `VIBE_WORKBENCH_LAUNCHD_DIR` 下运行 `node scripts/vibe.mjs workbench service-install`。从 `workbench status` 核对 `.test-` label、两个任务、PID 和状态根；只暂停该测试 worker，检查两次过期后新 PID/心跳及 `syncd/watchdog.log`，另测崩溃、睡眠唤醒、断网不误重启。用相同环境执行 `workbench service-uninstall`，确认两个测试 job 均消失且 registry 保留。勿对生产 label 注入故障。
 - 真机验收（P8）：清零后的真实环境上完整走一遍安装、信任、`workbench connect`、`sync`、一个 strict Task 的真实 Reviewer 裁决、卸载。

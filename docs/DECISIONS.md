@@ -30,7 +30,11 @@
 
 **状态：** 已接受
 
-`service-install` 把构建产物复制到 `<状态根>/runtime/<版本>/`，服务定义指向这份副本。安装前核对已有服务定义的归属，不属于本插件时拒绝安装，不卸载、不覆盖。macOS 的服务名是 `com.vibe-coding.claude.syncd`，Windows 的任务名是 `VibeCodingClaudeSyncd`。
+`service-install` 把构建产物复制到 `<状态根>/runtime/<版本>/`，服务定义指向这份副本。安装前核对已有服务定义的归属，不属于本插件时拒绝安装，不卸载、不覆盖。macOS 的服务名是 `com.vibe-coding.codex.syncd`，Windows 的任务名是 `VibeCodingCodexSyncd`。
+
+macOS 保留用户登录域的 LaunchAgent；主服务由 launchd 在异常退出后重启，另一个 `.watchdog` Agent 每 60 秒短暂运行。它只处理同一受管进程连续两次心跳停滞（超过 90 秒），不处理正常退出、缺失实例、身份不明或业务同步错误。采样间隔超过 90 秒或时钟回退后宽限 120 秒；看门狗的恢复请求每 10 分钟最多 3 次，不限制 launchd 自身异常重启。`kickstart -k` 按 label 操作，最后复核与系统调用之间仍有进程切换窗口。
+
+安装、卸载、看门狗共用 plist 旁的互斥锁。安装暂存副本，先停看门狗再停主服务，确认新代次、构建、进程锁和心跳，再验收看门狗及主服务。失败时尝试恢复之前的定义、副本和已加载任务；无法证明已停时保留文件并提示人工检查。卸载仅在确认停用后清理。临时 `VIBE_WORKBENCH_LAUNCHD_DIR` 使用按状态根隔离的测试 label，必须同时隔离 `VIBE_STATE_HOME`，避免触碰生产副本。
 
 ## D-106：记忆根只有一个解析器
 

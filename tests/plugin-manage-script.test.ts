@@ -29,12 +29,19 @@ test(
     // on macOS, e.g. /var/folders/...; observed: "Refusing to create helper binaries under
     // temporary dir"); /tmp directly is what was verified to work.
     const base = await mkdtemp(join("/tmp", "vibe-manage-script-"));
-    t.after(() => rm(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
     const codexHome = join(base, "codex-home");
     await mkdir(codexHome, { recursive: true });
-    const env = { ...process.env, CODEX_HOME: codexHome, VIBE_WORKBENCH_LAUNCHD_DIR: join(base, "launchd") };
+    const env = { ...process.env, CODEX_HOME: codexHome, VIBE_STATE_HOME: join(codexHome, "vibe-worklog"), VIBE_WORKBENCH_LAUNCHD_DIR: join(base, "launchd") };
     const run = (...args: string[]) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: ROOT, env, encoding: "utf8", timeout: 60_000 });
 
+    let removed = false;
+    t.after(async () => {
+      if (!removed && process.platform === "darwin") {
+        const cleanup = spawnSync(process.execPath, [join(ROOT, "scripts", "vibe.mjs"), "workbench", "service-uninstall"], { env, encoding: "utf8", timeout: 60_000 });
+        assert.equal(cleanup.status, 0, `Isolated service cleanup failed; inspect ${base}: ${cleanup.stderr}`);
+      }
+      await rm(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    });
     const installed = run("install");
     assert.equal(installed.status, 0, installed.stderr);
     assert.match(installed.stdout, /Trust all hooks/u);
@@ -44,6 +51,7 @@ test(
 
     const uninstalled = run("uninstall");
     assert.equal(uninstalled.status, 0, uninstalled.stderr);
+    removed = true;
 
     const marketplaces = execFileSync("codex", ["plugin", "marketplace", "list"], { encoding: "utf8", env });
     assert.doesNotMatch(marketplaces, /vibe-coding-codex/u, "uninstall also removes the marketplace entry, not only the plugin cache");

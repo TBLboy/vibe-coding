@@ -4,7 +4,7 @@ import http from "node:http";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,6 +35,7 @@ import {
   windowsWscriptPath,
   type ExecRunner,
 } from "../runtime/workbench/service.ts";
+import { launchAgents } from "../runtime/workbench/launchd.ts";
 import { parseSseBlock, WorkspaceSseClient, type SseEvent, type SseStatus } from "../runtime/workbench/sse.ts";
 import { readSyncdState, runSyncd, stopSyncd, syncdPaths } from "../runtime/workbench/syncd.ts";
 import { workbenchOperation } from "../runtime/workbench/api.ts";
@@ -47,21 +48,38 @@ const BINDING = { workspaceId: "ws_123456789012345678901234567890", workspaceTyp
 
 type Call = { file: string; args: string[] };
 
-/** Records every service-manager call and answers `launchctl print` from whether the job was bootstrapped. */
-function launchdExec(): { exec: ExecRunner; calls: Call[] } {
+/** Model separate jobs, using a real isolated worker for identity and readiness. */
+function launchdExec(t: test.TestContext, env: NodeJS.ProcessEnv, compiled = false) {
   const calls: Call[] = [];
-  let loaded = false;
+  const jobs = new Map<string, { path: string; args: string[]; child?: ChildProcess }>();
+  const launch = (path: string, start = true) => {
+    const xml = readFileSync(path, "utf8");
+    const label = parseLaunchdLabel(xml)!;
+    const args = parseLaunchdProgramArguments(xml);
+    let child: ChildProcess | undefined;
+    if (start && !label.endsWith(".watchdog")) {
+      child = spawn(process.execPath, compiled ? args.slice(1) : ["--experimental-strip-types", SYNCD_SOURCE, ...args.slice(2)], {
+        env: { ...env, VIBE_WORKBENCH_SYNCD_MANAGED: "launchd" }, stdio: "ignore", windowsHide: true,
+      });
+      const exit = once(child, "exit");
+      t.after(async () => { if (child?.exitCode === null && !child.signalCode) child.kill(); await exit; });
+    }
+    jobs.set(label, { path, args, child });
+  };
   const exec: ExecRunner = (file, args) => {
     calls.push({ file, args });
-    if (file === "launchctl" && args[0] === "bootstrap") loaded = true;
-    if (file === "launchctl" && args[0] === "bootout") loaded = false;
-    if (file === "launchctl" && args[0] === "print") {
-      if (!loaded) throw new Error("not loaded");
-      return "state = running";
+    assert.equal(file, "launchctl");
+    const label = args[1].split("/").at(-1)!;
+    const job = jobs.get(label);
+    if (args[0] === "bootstrap") launch(args[2]);
+    if (args[0] === "bootout") { job?.child?.kill(); jobs.delete(label); }
+    if (args[0] === "print") {
+      if (!job) throw Object.assign(new Error("no job"), { status: 113, stderr: `Could not find service "${label}" in domain` });
+      return `path = ${job.path}\narguments = {\n${job.args.join("\n")}\n}\n${job.child ? `pid = ${job.child.pid}` : ""}`;
     }
     return "";
   };
-  return { exec, calls };
+  return { exec, calls, jobs, launch };
 }
 
 async function tempDir(t: test.TestContext, prefix: string): Promise<string> {
@@ -114,33 +132,41 @@ test("macOS service definition: own label, --state-root, no plugin variables, re
   const nodePath = process.execPath;
   // A previous installation of this state root: the entry is inside <state root>/runtime.
   const stable = stableSyncdScriptPath(env);
-  const previous = renderLaunchdPlist({ nodePath, scriptPath: stable, stateRoot, logPath: join(stateRoot, "syncd", "launchd.log") });
+  const [main, watch] = launchAgents(env, 501);
+  const previous = renderLaunchdPlist({ label: main.label, nodePath, scriptPath: stable, stateRoot, logPath: join(stateRoot, "syncd", "launchd.log") });
   await writeFile(macOsPlistPath(env), previous, "utf8");
 
-  const { exec, calls } = launchdExec();
-  const installed = await installSyncService({ env, platform: "darwin", nodePath, scriptPath: stable, distDir: null, exec, uid: 501 });
+  const { exec, calls, launch } = launchdExec(t, env);
+  launch(main.path, false);
+  const installed = await installSyncService({ env, platform: "darwin", nodePath, distDir: DIST, exec, uid: 501 });
   assert.equal(installed.ok, true);
   assert.equal(installed.manager, "launchd");
-  assert.equal(installed.label, "com.vibe-coding.codex.syncd");
+  assert.equal(installed.label, main.label);
+  assert.equal(launchAgents({}, 501)[0].label, MACOS_SERVICE_LABEL);
+  assert.notEqual(main.label, MACOS_SERVICE_LABEL, "sandbox must not use the real job label");
   assert.equal(MACOS_SERVICE_LABEL, "com.vibe-coding.codex.syncd");
   assert.equal(installed.scriptPath, stable);
   assert.equal(installed.configPath, macOsPlistPath(env));
-  assert.equal(installed.configPath, join(launchdDir, `${MACOS_SERVICE_LABEL}.plist`));
+  assert.equal(installed.configPath, join(launchdDir, `${main.label}.plist`));
 
   const plist = await readFile(macOsPlistPath(env), "utf8");
-  assert.equal(parseLaunchdLabel(plist), MACOS_SERVICE_LABEL);
+  assert.equal(parseLaunchdLabel(plist), main.label);
   assert.deepEqual(parseLaunchdProgramArguments(plist), [nodePath, stable, "--state-root", stateRoot], "the service is told its state root explicitly");
   assert.equal(parseLaunchdScriptPath(plist), stable);
   assert.match(plist, /<key>SuccessfulExit<\/key>\s*<false\/>/u);
   assert.doesNotMatch(plist, /PLUGIN|MARKETPLACE|SKILL/u, "the definition carries no host-plugin variable");
 
-  assert.deepEqual(calls.map(call => [call.file, call.args[0]]), [["launchctl", "bootout"], ["launchctl", "bootstrap"]], "an installation of this state root is replaced: unloaded, then loaded");
-  assert.equal(calls[1]?.args[1], "gui/501");
-  assert.equal(calls[1]?.args[2], macOsPlistPath(env));
+  const changes = calls.filter(call => call.args[0] !== "print");
+  assert.deepEqual(changes.map(c => c.args), [["bootout", main.target], ["bootstrap", "gui/501", main.path], ["bootstrap", "gui/501", watch.path]]);
+  const watchdog = await readFile(watch.path, "utf8");
+  assert.match(watchdog, /StartInterval<\/key>\s*<integer>60/u);
+  assert.doesNotMatch(watchdog, /KeepAlive|RunAtLoad/u);
+  assert.equal(parseLaunchdProgramArguments(watchdog)[1], join(stable, "..", "mac-watchdog.js"));
 
   const status = await inspectSyncService({ env, platform: "darwin", exec, uid: 501 });
   assert.equal(status.installed, true);
   assert.equal(status.loaded, true);
+  assert.equal(status.watchdogLoaded, true);
   assert.equal(status.configuredScriptPath, stable);
   assert.equal(status.configuredNodePath, nodePath, "doctor reports the interpreter recorded in the definition");
   assert.equal(status.nodePathExists, true);
@@ -152,10 +178,38 @@ test("macOS service definition: own label, --state-root, no plugin variables, re
   const uninstalled = await uninstallSyncService({ env, platform: "darwin", scriptPath: stable, exec, uid: 501 });
   assert.equal(uninstalled.ok, true);
   assert.equal(uninstalled.action, "uninstalled");
+  assert.deepEqual(calls.filter(c => c.args[0] === "bootout").slice(-2).map(c => c.args[1]), [watch.target, main.target]);
+  assert.equal(existsSync(watch.path), false);
   assert.equal(existsSync(macOsPlistPath(env)), false);
   assert.equal(existsSync(registryPath(env)), true, "uninstall must preserve sync-registry.json");
   assert.equal(existsSync(join(stateRoot, "runtime")), false, "uninstall removes the stable runtime copy");
   assert.deepEqual((await readdir(stateRoot)).sort(), ["sync-registry.json", "syncd"], "uninstall keeps the registry and the service log directory");
+});
+
+test("macOS watchdog registration failure restores a running worker, not just its plist", async t => {
+  const base = await tempDir(t, "vibe-mac-upgrade-");
+  const env = { ...process.env, VIBE_STATE_HOME: join(base, "root"), VIBE_WORKBENCH_LAUNCHD_DIR: join(base, "agents") };
+  const [main, watch] = launchAgents(env, 501);
+  const { exec } = launchdExec(t, env);
+  const options = { env, platform: "darwin" as const, exec, distDir: DIST, uid: 501 };
+  await installSyncService(options);
+  const before = await readSyncdState(env);
+  let fail = true;
+  const injected: ExecRunner = (file, args) => {
+    if (args[0] === "bootstrap" && args[2] === watch.path && fail) {
+      fail = false;
+      throw new Error("watchdog bootstrap failed");
+    }
+    return exec(file, args);
+  };
+  await assert.rejects(installSyncService({ ...options, exec: injected }), { message: "watchdog bootstrap failed" });
+  const after = await readSyncdState(env);
+  assert.ok(before && after && before.token !== after.token);
+  const status = await inspectSyncService(options);
+  assert.equal(status.label, main.label);
+  assert.equal(status.servicePid, after.pid);
+  assert.equal(status.watchdogLoaded, true);
+  await uninstallSyncService(options);
 });
 
 test("doctor reports a service interpreter that no longer exists", async (t) => {
@@ -168,7 +222,7 @@ test("doctor reports a service interpreter that no longer exists", async (t) => 
   const missingNode = join(base, "removed", "node");
   const stable = stableSyncdScriptPath(env);
   await writeFile(macOsPlistPath(env), renderLaunchdPlist({ nodePath: missingNode, scriptPath: stable, stateRoot, logPath: join(base, "syncd.log") }), "utf8");
-  const { exec } = launchdExec();
+  const { exec } = launchdExec(t, env);
   const status = await inspectSyncService({ env, platform: "darwin", exec, uid: 501 });
   assert.equal(status.configuredNodePath, missingNode);
   assert.equal(status.nodePathExists, false);
@@ -186,11 +240,11 @@ test("macOS refuses to replace a service definition that belongs to another inst
   const stable = stableSyncdScriptPath(env);
   const foreign = [
     { name: "another label", xml: renderLaunchdPlist({ label: "com.example.other.syncd", nodePath, scriptPath: stable, stateRoot, logPath: join(base, "other.log") }) },
-    { name: "an entry outside this state root", xml: renderLaunchdPlist({ nodePath, scriptPath: join(base, "elsewhere", "syncd.js"), stateRoot, logPath: join(base, "other.log") }) },
+    { name: "an entry outside this state root", xml: renderLaunchdPlist({ label: launchAgents(env, 501)[0].label, nodePath, scriptPath: join(base, "elsewhere", "syncd.js"), stateRoot, logPath: join(base, "other.log") }) },
   ];
   for (const { name, xml } of foreign) {
     await writeFile(plistPath, xml, "utf8");
-    const { exec, calls } = launchdExec();
+    const { exec, calls } = launchdExec(t, env);
     await assert.rejects(
       () => installSyncService({ env, platform: "darwin", nodePath, scriptPath: stable, distDir: null, exec, uid: 501 }),
       /belongs to another installation and was left untouched/u,
@@ -290,7 +344,7 @@ test("a refused installation writes nothing even when a compiled runtime would b
   await mkdir(join(entry, ".."), { recursive: true });
   await writeFile(entry, "", "utf8");
   await writeFile(macOsPlistPath(env), renderLaunchdPlist({ label: "com.example.other.syncd", nodePath, scriptPath: join(base, "elsewhere", "syncd.js"), stateRoot, logPath: join(base, "other.log") }), "utf8");
-  const { exec, calls } = launchdExec();
+  const { exec, calls } = launchdExec(t, env);
   await assert.rejects(() => installSyncService({ env, platform: "darwin", nodePath, scriptPath: entry, distDir: DIST, exec, uid: 501 }), /belongs to another installation/u);
   assert.deepEqual(calls, []);
   assert.deepEqual(await readdir(stateRoot), [], "the refusal comes before any file is written");
@@ -309,22 +363,27 @@ test("installation copies the compiled runtime to <state root>/runtime/<version>
   await mkdir(join(cacheEntry, ".."), { recursive: true });
   await writeFile(cacheEntry, "", "utf8");
 
-  const { exec } = launchdExec();
-  const installed = await installSyncService({ env, platform: "darwin", nodePath, scriptPath: cacheEntry, distDir: DIST, exec, uid: 501 });
-  const stable = stableSyncdScriptPath(env);
+  const { exec } = launchdExec(t, env, true);
+  const moduleUrl = new URL("../dist/runtime/workbench/service.js", import.meta.url);
+  const service: typeof import("../runtime/workbench/service.ts") = await import(moduleUrl.href);
+  const options = { env, platform: "darwin" as const, nodePath, scriptPath: cacheEntry, distDir: DIST, exec, uid: 501 };
+  const installed = await service.installSyncService(options);
+  const stable = service.stableSyncdScriptPath(env);
   assert.equal(installed.scriptPath, stable);
-  const { buildIdentity } = await import("../runtime/build-info.ts");
-  assert.equal(stableRuntimeDir(env), join(stateRoot, "runtime", buildIdentity().version ?? "source"), "the copy is keyed by the build version");
-  assert.equal(stable, join(stableRuntimeDir(env), "dist", "runtime", "workbench", "syncd.js"));
+  const build = JSON.parse(await readFile(join(DIST, "runtime", "build-info.json"), "utf8"));
+  assert.equal((await readSyncdState(env))?.buildHash, build.buildHash);
+  assert.equal(service.stableRuntimeDir(env), join(stateRoot, "runtime", build.version), "the copy is keyed by the build version");
+  assert.equal(stable, join(service.stableRuntimeDir(env), "dist", "runtime", "workbench", "syncd.js"));
   assert.equal(existsSync(stable), true, "the service entry exists in the stable copy");
-  const copied = JSON.parse(await readFile(join(stableRuntimeDir(env), "dist", "runtime", "build-info.json"), "utf8")) as { buildHash: string };
+  const copied = JSON.parse(await readFile(join(service.stableRuntimeDir(env), "dist", "runtime", "build-info.json"), "utf8")) as { buildHash: string };
   assert.equal(copied.buildHash, JSON.parse(await readFile(join(DIST, "runtime", "build-info.json"), "utf8")).buildHash, "the copy is the same build");
   const plist = await readFile(macOsPlistPath(env), "utf8");
   assert.deepEqual(parseLaunchdProgramArguments(plist), [nodePath, stable, "--state-root", stateRoot], "the service runs the stable copy, not the plugin cache");
   assert.equal(JSON.stringify(plist).includes("plugin-cache"), false);
-  const status = await inspectSyncService({ env, platform: "darwin", exec, uid: 501 });
+  const status = await service.inspectSyncService({ env, platform: "darwin", exec, uid: 501 });
   assert.equal(status.matchesCurrentBuild, true);
   assert.equal(status.scriptPath, stable);
+  await service.uninstallSyncService(options);
 });
 
 /** Starts the real service entry with its own state root; the registry is empty, so it never contacts a server. */

@@ -54,7 +54,7 @@ export function cliHelp() {
         "  WORKBENCH_URL, WORKBENCH_KEY                 Defaults for connect. A Key the user provides may be used once; never write it to .vibe/, a Task, a log or a reply.",
         "  VIBE_STATE_HOME                              Device state root. Default: <CODEX_HOME or ~/.codex>/vibe-worklog",
         "  CODEX_HOME                                   Where the default state root lives",
-        "  VIBE_WORKBENCH_LAUNCHD_DIR                   Directory for the launchd plist (diagnostics and tests)",
+        "  VIBE_WORKBENCH_LAUNCHD_DIR                   Isolated launchd plist directory and test labels (use a separate VIBE_STATE_HOME)",
         "  VIBE_WORKBENCH_SYNCD_SCRIPT                  Entry script of the sync service (diagnostics and tests)",
         "  VIBE_WORKBENCH_CONNECT_BUDGET_MS             Connect budget in ms (default 120000)",
         "  VIBE_WORKBENCH_SYNC_BUDGET_MS                Sync budget in ms (default 120000)",

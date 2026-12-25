@@ -17,6 +17,10 @@ const defaultSleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 const REGISTRY_RECHECK_INTERVAL_MS = 5_000;
 const WATCHER_RECHECK_INTERVAL_MS = 5_000;
 const HEARTBEAT_WRITE_INTERVAL_MS = 15_000;
+export function freshHeartbeat(state, now = Date.now()) {
+    return state.state === "running" && Number.isFinite(state.heartbeatAt) &&
+        state.heartbeatAt >= state.startedAt && state.heartbeatAt <= now && now - state.heartbeatAt <= 90_000;
+}
 const DEFAULT_POLL_INTERVAL_MS = 10_000;
 const DEFAULT_RECONCILE_INTERVAL_MS = 300_000;
 const DEFAULT_DEBOUNCE_MS = 2_000;
@@ -645,6 +649,30 @@ export async function runSyncd(options = {}) {
         lastStateBody = body;
         lastStatePublishedAt = now;
     };
+    // One state writer. A slow document pass or a registry reload draining an asset
+    // may still be healthy, but a wedged promise must not extend liveness forever.
+    const duringWork = async (work, budgetMs) => {
+        if (managedBy !== "launchd") {
+            await work;
+            return;
+        }
+        const deadline = performance.now() + budgetMs;
+        const done = work.then(() => true);
+        while (!stopped && performance.now() < deadline) {
+            let timer;
+            try {
+                if (await Promise.race([done, new Promise(resolve => {
+                        timer = setTimeout(() => resolve(false), HEARTBEAT_WRITE_INTERVAL_MS);
+                    })]))
+                    return;
+                await publishState(nowFn());
+            }
+            finally {
+                clearTimeout(timer);
+            }
+        }
+        await done;
+    };
     try {
         await rotateSyncdLogIfNeeded(env);
         await appendSyncdLog(env, `start pid=${process.pid} token=${owner.token} managedBy=${managedBy ?? "detached"} version=${identity.version ?? "unknown"} buildHash=${identity.buildHash ?? "unknown"}`);
@@ -662,10 +690,11 @@ export async function runSyncd(options = {}) {
             }
             if (registryDirty || now - lastRegistryCheck >= REGISTRY_RECHECK_INTERVAL_MS) {
                 lastRegistryCheck = now;
-                await reloadRegistry();
+                await duringWork(reloadRegistry(), assetBudgetMs);
             }
-            await Promise.all([...channels.values()].map(ch => ch.tick(now)));
-            await publishState(now);
+            if (channels.size)
+                await duringWork(Promise.all([...channels.values()].map(ch => ch.tick(now))), syncBudgetMs);
+            await publishState(managedBy === "launchd" ? nowFn() : now);
             if (!stopped)
                 await sleep(Math.max(1, tickMs));
         }

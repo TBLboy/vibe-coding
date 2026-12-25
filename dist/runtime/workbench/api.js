@@ -10,7 +10,7 @@ import { beginDisconnect, clearDisconnect, endDisconnect, resolveProjectRoot } f
 import { ensureClientId, loadRegistry, registerWorkspace, unregisterWorkspace } from "./registry.js";
 import { inspectSyncService, installSyncService, uninstallSyncService } from "./service.js";
 import { inspectHookTrust } from "./hook-trust.js";
-import { readSyncdState, stopSyncd, syncdProcessAlive } from "./syncd.js";
+import { freshHeartbeat, readSyncdState, stopSyncd, syncdProcessAlive } from "./syncd.js";
 import { normalizeAssetSummary, readDaemonState, readLastResult, writeLastResult } from "./status.js";
 const RESOLUTIONS = ["keep_remote", "keep_local", "merged", "accept_delete", "keep_modified"];
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -128,8 +128,9 @@ function conflictSummary(value) {
 }
 async function statusOperation(workspaceRoot) {
     const syncd = await readSyncdState();
-    const syncdRunning = Boolean(syncd && syncdProcessAlive(syncd.pid, syncd.pidStartedAt));
     const service = await inspectSyncService();
+    const syncdRunning = Boolean(syncd && freshHeartbeat(syncd) && syncdProcessAlive(syncd.pid, syncd.pidStartedAt) &&
+        (syncd.managedBy !== "launchd" || service.servicePid === syncd.pid));
     const syncdSummary = syncd
         ? {
             running: syncdRunning,
@@ -379,6 +380,9 @@ async function doctorOperation(input) {
     if (!service.supported) {
         checks.push({ name: "os_service", status: "warn", detail: service.detail });
     }
+    else if (service.inspectionFailed) {
+        checks.push({ name: "os_service", status: "warn", detail: `Cannot verify launchd ownership or registration of ${service.label}; check launchctl print and plist permissions` });
+    }
     else if (!service.installed) {
         checks.push({
             name: "os_service",
@@ -402,6 +406,10 @@ async function doctorOperation(input) {
             detail: `${service.label} is registered but not loaded`,
             remediation: `Run \`${SERVICE_INSTALL_COMMAND}\` to load and start the service.`,
         });
+    }
+    else if (service.manager === "launchd" && !service.watchdogLoaded) {
+        checks.push({ name: "os_service", status: "warn", detail: `${service.label} watchdog missing or not loaded`,
+            remediation: `Run \`${SERVICE_INSTALL_COMMAND}\` to restore the periodic watchdog.` });
     }
     else if (service.platform === "win32" && !service.launcherPath) {
         checks.push({
@@ -432,6 +440,11 @@ async function doctorOperation(input) {
             detail: "vibe-syncd is not running",
             remediation: `Run \`${SERVICE_INSTALL_COMMAND}\` to start vibe-syncd.`,
         });
+    }
+    else if (!freshHeartbeat(syncd) || (syncd.managedBy === "launchd" && service.servicePid !== syncd.pid)) {
+        checks.push({ name: "syncd_process", status: "fail",
+            detail: `vibe-syncd (pid ${syncd.pid}) heartbeat is stale or launchd identity is unconfirmed`,
+            remediation: `Recheck after wake; if still unhealthy run \`${SERVICE_INSTALL_COMMAND}\`.` });
     }
     else if (syncd.version !== expected.version || (expected.buildHash !== null && syncd.buildHash !== expected.buildHash)) {
         // Any other build, including a rebuild of the same version, needs a service reinstall.
@@ -610,7 +623,8 @@ async function serviceInstallOperation() {
     return { service: result };
 }
 async function serviceUninstallOperation() {
-    await stopSyncd().catch(() => { });
+    if (process.platform !== "darwin")
+        await stopSyncd().catch(() => { });
     const result = await uninstallSyncService();
     return { service: result };
 }

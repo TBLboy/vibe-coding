@@ -1,14 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildIdentity, type BuildIdentity } from "../build-info.ts";
 import { stateHome } from "./device-state.ts";
-
-/** Own label: never shared with a sync service of another host plugin. */
-export const MACOS_SERVICE_LABEL = "com.vibe-coding.codex.syncd";
+import { MACOS_SERVICE_LABEL, launchAgents, parseLaunchdProgramArguments, parseLaunchdScriptPath, queryJob } from "./launchd.ts";
+import { changeMacService } from "./mac-service.ts";
+export { MACOS_SERVICE_LABEL, macOsPlistPath, parseLaunchdLabel, parseLaunchdProgramArguments, parseLaunchdScriptPath, renderLaunchdPlist, type LaunchdPlistInput } from "./launchd.ts";
 export const WINDOWS_TASK_NAME = "VibeCodingCodexSyncd";
 
 export type ExecRunner = (file: string, args: string[], options?: { env?: NodeJS.ProcessEnv }) => string;
@@ -20,6 +19,8 @@ export interface ServiceOptions {
   scriptPath?: string;
   exec?: ExecRunner;
   uid?: number;
+  /** Bound the wait for launchd transitions (also used by isolated tests). */
+  timeoutMs?: number;
   /** Directory to copy to the stable location; defaults to the `dist/` that contains the running code. */
   distDir?: string | null;
 }
@@ -31,6 +32,9 @@ export interface ServiceStatus {
   label: string;
   installed: boolean;
   loaded: boolean;
+  watchdogLoaded?: boolean;
+  inspectionFailed?: boolean;
+  servicePid?: number | null;
   configPath: string | null;
   /** Entry the service would run for the current build: the stable copy of this version. */
   scriptPath: string;
@@ -98,92 +102,6 @@ function inside(base: string, target: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
-export function macOsPlistPath(env: NodeJS.ProcessEnv = process.env): string {
-  const overrideDir = env.VIBE_WORKBENCH_LAUNCHD_DIR?.trim();
-  const dir = overrideDir ? resolve(overrideDir) : join(homedir(), "Library", "LaunchAgents");
-  return join(dir, `${MACOS_SERVICE_LABEL}.plist`);
-}
-
-function xmlEscape(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
-}
-
-export interface LaunchdPlistInput {
-  label?: string;
-  nodePath: string;
-  scriptPath: string;
-  stateRoot: string;
-  logPath: string;
-  pathEnv?: string | null;
-}
-
-export function renderLaunchdPlist(input: LaunchdPlistInput): string {
-  const label = input.label ?? MACOS_SERVICE_LABEL;
-  const programArgs = input.scriptPath.endsWith(".ts")
-    ? [input.nodePath, "--experimental-strip-types", input.scriptPath, "--state-root", input.stateRoot]
-    : [input.nodePath, input.scriptPath, "--state-root", input.stateRoot];
-  const envPairs: Array<[string, string]> = [
-    ["VIBE_WORKBENCH_SYNCD_MANAGED", "launchd"],
-  ];
-  if (input.pathEnv) envPairs.push(["PATH", input.pathEnv]);
-
-  const argsXml = programArgs.map(arg => `    <string>${xmlEscape(arg)}</string>`).join("\n");
-  const envXml = envPairs.map(([k, v]) => `    <key>${xmlEscape(k)}</key>\n    <string>${xmlEscape(v)}</string>`).join("\n");
-
-  return [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    '<plist version="1.0">',
-    "<dict>",
-    "  <key>Label</key>",
-    `  <string>${xmlEscape(label)}</string>`,
-    "  <key>ProgramArguments</key>",
-    "  <array>",
-    argsXml,
-    "  </array>",
-    "  <key>EnvironmentVariables</key>",
-    "  <dict>",
-    envXml,
-    "  </dict>",
-    "  <key>RunAtLoad</key>",
-    "  <true/>",
-    "  <key>KeepAlive</key>",
-    "  <dict>",
-    "    <key>SuccessfulExit</key>",
-    "    <false/>",
-    "  </dict>",
-    "  <key>ThrottleInterval</key>",
-    "  <integer>5</integer>",
-    "  <key>StandardOutPath</key>",
-    `  <string>${xmlEscape(input.logPath)}</string>`,
-    "  <key>StandardErrorPath</key>",
-    `  <string>${xmlEscape(input.logPath)}</string>`,
-    "</dict>",
-    "</plist>",
-    "",
-  ].join("\n");
-}
-
-/** Every `<string>` of ProgramArguments, in order: [interpreter, script, ...arguments]. */
-export function parseLaunchdProgramArguments(plistXml: string): string[] {
-  const match = plistXml.match(/<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/u);
-  if (!match) return [];
-  return [...match[1].matchAll(/<string>([^<]*)<\/string>/gu)].map(m => m[1]!);
-}
-
-export function parseLaunchdScriptPath(plistXml: string): string | null {
-  return parseLaunchdProgramArguments(plistXml).find(item => item.endsWith("syncd.js") || item.endsWith("syncd.ts")) ?? null;
-}
-
-export function parseLaunchdLabel(plistXml: string): string | null {
-  return plistXml.match(/<key>Label<\/key>\s*<string>([^<]*)<\/string>/u)?.[1] ?? null;
-}
-
 /** The node command a launcher or a legacy task entry runs. */
 export function windowsNodeCommand(input: { nodePath: string; scriptPath: string; stateRoot: string }): string {
   return input.scriptPath.endsWith(".ts")
@@ -239,19 +157,6 @@ async function installStableCopy(scriptPath: string, env: NodeJS.ProcessEnv, dis
   await rm(stableDist, { recursive: true, force: true });
   await rename(staging, stableDist);
   return stableSyncdScriptPath(env);
-}
-
-async function assertOwnedMacService(env: NodeJS.ProcessEnv): Promise<void> {
-  const plist = macOsPlistPath(env);
-  let xml: string;
-  try { xml = await readFile(plist, "utf8"); }
-  catch { return; }
-  const label = parseLaunchdLabel(xml);
-  const script = parseLaunchdScriptPath(xml);
-  const owned = label === MACOS_SERVICE_LABEL && script !== null && inside(join(stateHome(env), "runtime"), resolve(script));
-  if (!owned) {
-    throw new Error(`${plist} belongs to another installation and was left untouched; remove it yourself before installing this service`);
-  }
 }
 
 /** Split one CSV record, honouring quoted fields that contain commas or doubled quotes. */
@@ -342,47 +247,12 @@ export async function installSyncService(options: ServiceOptions = {}): Promise<
 
   // Refuse before touching anything: a service definition that belongs to another
   // installation must not be overwritten, unloaded or preceded by a runtime copy.
-  if (platform === "darwin") await assertOwnedMacService(env);
+  if (platform === "darwin") {
+    return changeMacService("install", { ...options, env, exec, nodePath, scriptPath: options.scriptPath ?? resolveSyncdScriptPath(env) }, stableSyncdScriptPath(env));
+  }
   if (platform === "win32") assertOwnedWindowsTask(exec, env);
 
   const scriptPath = await installStableCopy(options.scriptPath ?? resolveSyncdScriptPath(env), env, options.distDir);
-
-  if (platform === "darwin") {
-    const plist = macOsPlistPath(env);
-    const logPath = join(stateHome(env), "syncd", "launchd.log");
-    await mkdir(dirname(plist), { recursive: true });
-    await mkdir(dirname(logPath), { recursive: true, mode: 0o700 });
-    const xml = renderLaunchdPlist({
-      label: MACOS_SERVICE_LABEL,
-      nodePath,
-      scriptPath,
-      stateRoot,
-      logPath,
-      pathEnv: env.PATH ?? null,
-    });
-    await writeFile(plist, xml, { encoding: "utf8", mode: 0o644 });
-
-    const uid = options.uid ?? (typeof process.getuid === "function" ? process.getuid() : 0);
-    const domain = `gui/${uid}`;
-    const target = `${domain}/${MACOS_SERVICE_LABEL}`;
-    // A detached daemon can hold the singleton lock; do not start a second instance that exits without taking over.
-    if (!options.exec && !await (await import("./syncd.ts")).stopSyncd(env)) {
-      throw new Error("Could not safely stop the previous sync daemon");
-    }
-    try { exec("launchctl", ["bootout", target], { env }); } catch { /* not loaded yet */ }
-    exec("launchctl", ["bootstrap", domain, plist], { env });
-    // RunAtLoad starts the job; a second kickstart -k can interrupt startup.
-    return {
-      ok: true,
-      platform,
-      manager: "launchd",
-      label: MACOS_SERVICE_LABEL,
-      configPath: plist,
-      scriptPath,
-      action: "installed",
-      detail: `Registered and started ${MACOS_SERVICE_LABEL} via launchd`,
-    };
-  }
 
   if (platform === "win32") {
     const launcherPath = stableSyncdLauncherPath(env);
@@ -426,22 +296,7 @@ export async function uninstallSyncService(options: ServiceOptions = {}): Promis
   const exec = options.exec ?? defaultExec;
 
   if (platform === "darwin") {
-    const plist = macOsPlistPath(env);
-    const uid = options.uid ?? (typeof process.getuid === "function" ? process.getuid() : 0);
-    const target = `gui/${uid}/${MACOS_SERVICE_LABEL}`;
-    try { exec("launchctl", ["bootout", target], { env }); } catch { /* already unloaded */ }
-    await rm(plist, { force: true });
-    await rm(join(stateHome(env), "runtime"), { recursive: true, force: true });
-    return {
-      ok: true,
-      platform,
-      manager: "launchd",
-      label: MACOS_SERVICE_LABEL,
-      configPath: plist,
-      scriptPath,
-      action: "uninstalled",
-      detail: `Stopped and removed ${MACOS_SERVICE_LABEL} (preserved sync-registry and .vibe files)`,
-    };
+    return changeMacService("uninstall", { ...options, env, exec, nodePath: process.execPath, scriptPath }, stableSyncdScriptPath(env));
   }
 
   if (platform === "win32") {
@@ -495,7 +350,8 @@ export async function inspectSyncService(options: ServiceOptions = {}): Promise<
   };
 
   if (platform === "darwin") {
-    const plist = macOsPlistPath(env);
+    const [main, watchdog] = launchAgents(env, options.uid);
+    const plist = main.path;
     let installed = false;
     let configuredScriptPath: string | null = null;
     let configuredNodePath: string | null = null;
@@ -507,21 +363,18 @@ export async function inspectSyncService(options: ServiceOptions = {}): Promise<
     } catch {
       installed = false;
     }
-    const uid = options.uid ?? (typeof process.getuid === "function" ? process.getuid() : 0);
-    const target = `gui/${uid}/${MACOS_SERVICE_LABEL}`;
-    let loaded = false;
-    try {
-      exec("launchctl", ["print", target], { env });
-      loaded = true;
-    } catch {
-      loaded = false;
-    }
+    const [current, watch] = await Promise.all([main, watchdog].map(agent => queryJob(agent, exec, env).catch(() => undefined)));
+    const inspectionFailed = current === undefined || watch === undefined;
+    const loaded = Boolean(current);
     const matchesCurrentBuild = Boolean(configuredScriptPath && resolve(configuredScriptPath) === resolve(scriptPath));
     return {
       platform,
       supported: true,
       manager: "launchd",
-      label: MACOS_SERVICE_LABEL,
+      label: main.label,
+      watchdogLoaded: Boolean(watch),
+      inspectionFailed,
+      servicePid: current?.pid ?? null,
       installed,
       loaded,
       configPath: plist,
@@ -531,7 +384,7 @@ export async function inspectSyncService(options: ServiceOptions = {}): Promise<
       configuredNodePath,
       nodePathExists: configuredNodePath ? existsSync(configuredNodePath) : null,
       matchesCurrentBuild,
-      detail: installed
+      detail: inspectionFailed ? "launchd_inspection_failed" : installed
         ? (loaded ? (matchesCurrentBuild ? "registered_and_loaded" : "loaded_stale_entry") : "registered_not_loaded")
         : "not_registered",
     };

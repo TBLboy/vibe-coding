@@ -310,17 +310,45 @@ test("the periodic sync runs when nothing else triggers, and the service publish
   assert.equal(await readSyncdState(f.env), null, "a stopped service removes its state file");
 });
 
+test("launchd keeps publishing heartbeats during an in-budget document transfer", { timeout: 50_000 }, async t => {
+  const f = await fixture(t);
+  await bind(f.project, f.env);
+  await registerWorkspace(f.project, FAKE_BINDING, f.env);
+  let observed = false;
+  await runSyncd({
+    env: { ...f.env, VIBE_WORKBENCH_SYNCD_MANAGED: "launchd" },
+    maxTicks: 1, tickMs: 1, enableWatchers: false, enableSse: false, syncBudgetMs: 30_000,
+    createMirror: () => ({
+      async sync() {
+        const initial = await readSyncdState(f.env);
+        const deadline = Date.now() + 25_000;
+        while (Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 250));
+          const state = await readSyncdState(f.env);
+          if (initial && state && initial.token === state.token && state.heartbeatAt > initial.heartbeatAt) {
+            observed = true;
+            break;
+          }
+        }
+        return summary(1);
+      },
+      async syncAssets() { return summary(0); },
+    }),
+  });
+  assert.ok(observed, "a slow transfer does not starve the global heartbeat");
+});
+
 test("CLI: doctor compares the running sync service with the CLI build and points at the install command", { skip: !existsSync(DIST_CLI) }, async (t) => {
   const f = await fixture(t);
   // The compiled CLI knows its build; a source checkout has no version to compare against.
   const build = JSON.parse(await readFile(DIST_CLI.replace(/[\\/]cli\.js$/u, "/build-info.json"), "utf8")) as { version: string; buildHash: string };
   assert.match(build.version, /^\d+\.\d+\.\d+$/u);
-  const writeServiceState = async (version: string | null, buildHash: string | null) => {
+  const writeServiceState = async (version: string | null, buildHash: string | null, age = 0) => {
     const dir = join(f.stateHome, "syncd");
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await writeFile(join(dir, "syncd.json"), JSON.stringify({
       schemaVersion: 1, pid: process.pid, pidStartedAt: processStartIdentity(process.pid), token: "live", version, buildHash,
-      clientId: "vibe-doctor", managedBy: null, state: "running", startedAt: Date.now(), heartbeatAt: Date.now(), workspaces: {},
+      clientId: "vibe-doctor", managedBy: null, state: "running", startedAt: Date.now() - age, heartbeatAt: Date.now() - age, workspaces: {},
     }), { mode: 0o600 });
   };
   const checks = async () => {
@@ -341,6 +369,11 @@ test("CLI: doctor compares the running sync service with the CLI build and point
     assert.match(osService?.detail ?? "", /points to another version/u);
   }
 
+  await writeServiceState(build.version, build.buildHash, 600_000);
+  const stale = await checks();
+  assert.equal(stale.report.healthy, false);
+  assert.equal((runCli(f.env, f.base, ["workbench", "status"]).syncd as { running: boolean }).running, false);
+  assert.equal(stale.checks.find(item => item.name === "syncd_process")?.status, "fail");
   await writeServiceState("0.0.1", "another-build");
   const outdated = await checks();
   const syncProcess = outdated.checks.find(item => item.name === "syncd_process");
