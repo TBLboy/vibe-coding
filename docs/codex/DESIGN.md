@@ -62,7 +62,7 @@ M0/P0 实测的完整 hook 事件集（`codex-cli 0.176.0-alpha.10`）：`PreToo
 |---|---|---|---|---|
 | 1 | 插件清单 | `.codex-plugin/plugin.json` | 否 | `name`/`version: 1.0.0`/`skills`/`hooks`/`interface`；`interface.longDescription` 是事实描述，不含推广措辞（项目"无营销文案"约定） |
 | 2 | marketplace 定义 | `.agents/plugins/marketplace.json` | 否 | Codex 特有的第二份清单，Claude 版没有对应物；`source.path` 必须是相对路径且被 marketplace 根目录树包含，绝对路径或根外路径会被 `codex plugin list` 静默过滤（P0 探针发现） |
-| 3 | SessionStart hook | `hooks.json`（插件根目录，非 `hooks/` 子目录，D-04） | — | 单条 shell 命令字符串调用 `node "$PLUGIN_ROOT/scripts/vibe.mjs" hook session-start`（Codex hook 处理器没有 `args` 字段，且 hook 进程 cwd 是会话工作目录而非插件根，P8 实测修正）；跨版本字节稳定，有 SHA-256 守护测试（当前固定值 `1faa05f69ea46a18f4173f76abbd9dc4ae75fc1ce156709e61fec4dd9f526677`） |
+| 3 | SessionStart hook | `hooks.json`（插件根目录，非 `hooks/` 子目录，D-04） | — | 单条 shell 命令字符串调用 `node "${PLUGIN_ROOT}/scripts/vibe.mjs" hook session-start`（Codex hook 处理器没有 `args` 字段，且 hook 进程 cwd 是会话工作目录而非插件根，P8 实测修正）；跨版本字节稳定，有 SHA-256 守护测试（当前固定值 `cab7dd0a74256d05c853a4510fc5c0dbe13c2dab2c3ef6549d280a2a4d73433c`） |
 | 4 | 会话约定 | `context/protocol.md` | 仅 Vibe 工程 | 全文见 §5；只在 `startup`/`clear`/`compact` 三个 source 注入（§8.4 裁决） |
 | 5 | 压缩尾注 | `context/compact-tail.md` | 仅压缩后 | 载体是 SessionStart 的 `source=compact`（宿主二进制符号确认，规格 §8.1），不需要另找机制；全文见 §5 |
 | 6 | 5 个 Skill | `skills/*/SKILL.md` | 名称与描述 | 调用约定见 §3.1 第 4 条 |
@@ -248,11 +248,11 @@ node "<plugin root>/scripts/vibe.mjs" task get --input - <<'JSON'
 ## 8 Hook 行为
 
 **入口**
-- `hooks.json` 位于插件根目录，不在 `hooks/` 子目录（D-04，P2 实施期间依据本机真实已装插件 `figma` 的证据修订，详见规格 §8.2 补记）。Codex 的 hook 处理器只接受**单条 shell 命令字符串**，没有 `args` 字段；且 hook 进程的 cwd 是**会话工作目录**，不是插件根（P8 真机验收实测：同一命令在插件源码目录里成功、在别的 Vibe 工程里失败，证伪了 P2 从 figma 相对路径推断出的"cwd 即插件根"）。因此命令经 `$PLUGIN_ROOT` 环境变量定位脚本——该变量由 Codex 注入 hook 进程（M0 探针 #6 与二进制符号双重确认，P8 亦实测生效）：
+- `hooks.json` 位于插件根目录，不在 `hooks/` 子目录（D-04，P2 实施期间依据本机真实已装插件 `figma` 的证据修订，详见规格 §8.2 补记）。Codex 的 hook 处理器只接受**单条 shell 命令字符串**，没有 `args` 字段；且 hook 进程的 cwd 是**会话工作目录**，不是插件根（P8 真机验收实测：同一命令在插件源码目录里成功、在别的 Vibe 工程里失败，证伪了 P2 从 figma 相对路径推断出的"cwd 即插件根"）。因此命令经 `${PLUGIN_ROOT}` 占位符定位脚本——Codex 在把命令交给 shell 前先展开该占位符（`${CLAUDE_PLUGIN_ROOT}` 同样可用），并把 `PLUGIN_ROOT`/`CLAUDE_PLUGIN_ROOT`/`PLUGIN_DATA`/`CLAUDE_PLUGIN_DATA` 注入 hook 进程环境（M0 探针 #6 确认环境变量；占位符展开 2026-12-25 在 Windows / Codex CLI 0.180.0-alpha.5.1 实测确认）：
   ```json
-  {"type": "command", "command": "node \"$PLUGIN_ROOT/scripts/vibe.mjs\" hook session-start", "timeout": 3}
+  {"type": "command", "command": "node \"${PLUGIN_ROOT}/scripts/vibe.mjs\" hook session-start", "timeout": 3}
   ```
-  不使用 `${CLAUDE_PLUGIN_ROOT}` 模板替换（§3.1 第 4 条）——`$PLUGIN_ROOT` 是 shell 层的环境变量展开，不是宿主模板替换。跨版本字节稳定，有 SHA-256 守护测试守住这份文件本身不被意外改动（改动会导致用户需要重新信任，见下）。
+  不要写成不带花括号的 `$PLUGIN_ROOT`：那只是 shell 层的环境变量展开，POSIX shell（macOS）能展开，Windows 上 Codex 用 PowerShell 执行 hook 命令，`$PLUGIN_ROOT` 是未定义的 PowerShell 变量，脚本路径失效、hook 以 exit_code=1 失败（2026-12-25 实测，见 `.vibe/framework/defects.md` FD-CODEX-HOOK-002）。旧 workbench 插件 0.2.4 在 Windows 上就是靠 `${PLUGIN_ROOT}` 跑通的（FD-CODEX-SYNC-021）。跨版本字节稳定，有 SHA-256 守护测试守住这份文件本身不被意外改动（改动会导致用户需要重新信任，见下）。
 - `hook session-start` 是 CLI 的只读子命令：只读本地状态，不拿锁，不迁移，不拉起 daemon，不联网，目标耗时 1 秒以内。
 
 **Hook 信任门**（§3.1 第 3 条，Claude Code 没有）
@@ -395,7 +395,7 @@ Codex 侧没有重新跑一遍 §12.1 式的实测清单；证据分散在以下
 - Skill 列表预算、约定注入后的实际 token 数（P3 doneWhen 1、5，本轮不做 live 验证）。
 - SessionStart 注入去重行为（Q-06，裁决为保守假设不去重，未证实也未证伪）。
 - hook 信任门未信任状态下，交互会话里"Trust all hooks"提示的具体文案与操作路径（只确认了非交互 `exec` 的静默失败行为，M0）。
-- Windows 实测。
+- Windows 实测（2026-12-25 已补测 Windows / Codex Desktop 0.180.0-alpha.5.1 下 SessionStart hook 的 `${PLUGIN_ROOT}` 展开与注入，见 FD-CODEX-HOOK-002；其余 Windows 项仍未验证）。
 - 桌面 App（非 CLI 二进制）里的行为：TODO(verify)——Claude 版区分了 CLI 2.1.296 与桌面 App 2.1.345 两个独立实测对象；本轮 Codex 侧的实测对象是 `/Applications/ChatGPT.app` 自带的 CLI 二进制，是否存在一个行为不同的独立桌面 Codex App 未确认。
 - 真机验收（P8，未开始，依赖 P7 本地环境清零）。
 

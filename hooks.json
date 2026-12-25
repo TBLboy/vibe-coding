@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$PLUGIN_ROOT/scripts/vibe.mjs\" hook session-start",
+            "command": "node \"${PLUGIN_ROOT}/scripts/vibe.mjs\" hook session-start",
             "timeout": 3
           }
         ]

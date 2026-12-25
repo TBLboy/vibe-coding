@@ -70,19 +70,23 @@ test("the plugin ships exactly one hook: SessionStart runs the session-start com
     // Codex runs hook handlers as a single shell command string; there is no `args` field
     // (real sample: the figma plugin's hooks.json). The hook process cwd is the session
     // workspace, not the plugin root (P8 real-machine finding), so the script is located
-    // through $PLUGIN_ROOT, which Codex injects into hook processes (M0 probe #6).
-    hooks: [{ type: "command", command: "node \"$PLUGIN_ROOT/scripts/vibe.mjs\" hook session-start", timeout: 3 }],
+    // through the ${PLUGIN_ROOT} placeholder, which Codex expands before handing the command
+    // to the shell (0.180.0-alpha.5.1 on Windows runs hooks in PowerShell, where the bare
+    // $PLUGIN_ROOT form is an undefined variable and the hook exits with code 1).
+    hooks: [{ type: "command", command: "node \"${PLUGIN_ROOT}/scripts/vibe.mjs\" hook session-start", timeout: 3 }],
   });
 });
 
 test("hooks.json is byte-stable across versions, so an upgrade never re-triggers Codex's hook trust prompt (D-04)", async () => {
-  // Pinned to the raw bytes, not the parsed shape: Codex hashes the file content to decide
+  // Pinned to the canonical LF bytes rather than the parsed shape: Codex hashes the file content to decide
   // whether a previously trusted hook still is (M0 probe #8/#9). Any change here — even
   // whitespace — invalidates every installed user's trust record. Changing this file on
   // purpose is fine, but update this hash deliberately, not as a side effect of something else.
-  const raw = await readFile(join(root, "hooks.json"));
+  // A Windows checkout (core.autocrlf) has CRLF, so normalize the line endings back to the
+  // canonical LF bytes Git stores before hashing.
+  const raw = (await readFile(join(root, "hooks.json"), "utf8")).replace(/\r\n/gu, "\n");
   const digest = createHash("sha256").update(raw).digest("hex");
-  assert.equal(digest, "1faa05f69ea46a18f4173f76abbd9dc4ae75fc1ce156709e61fec4dd9f526677", "hooks.json bytes changed; this is a trust-breaking change for every installed user");
+  assert.equal(digest, "cab7dd0a74256d05c853a4510fc5c0dbe13c2dab2c3ef6549d280a2a4d73433c", "hooks.json bytes changed; this is a trust-breaking change for every installed user");
 });
 
 test("the reviewer contract states the read-only constraint as a self-imposed rule, not a host-enforced frontmatter", async () => {
