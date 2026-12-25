@@ -411,7 +411,7 @@ async function doctorOperation(input) {
         checks.push({ name: "os_service", status: "warn", detail: `${service.label} watchdog missing or not loaded`,
             remediation: `Run \`${SERVICE_INSTALL_COMMAND}\` to restore the periodic watchdog.` });
     }
-    else if (service.platform === "win32" && !service.launcherPath) {
+    else if (service.platform === "win32" && service.manager === "schtasks" && !service.launcherPath) {
         checks.push({
             name: "os_service",
             status: "warn",

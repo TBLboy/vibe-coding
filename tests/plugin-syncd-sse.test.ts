@@ -4,7 +4,7 @@ import http from "node:http";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { readFileSync, existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,11 +27,16 @@ import {
   parseLaunchdScriptPath,
   renderLaunchdPlist,
   renderWindowsLauncher,
+  renderWindowsTaskXml,
   stableRuntimeDir,
   stableSyncdLauncherPath,
   stableSyncdScriptPath,
   uninstallSyncService,
   WINDOWS_TASK_NAME,
+  WINDOWS_SERVICE_NAME,
+  windowsServiceConfigPath,
+  renderWindowsServiceXml,
+  windowsTaskUserId,
   windowsWscriptPath,
   type ExecRunner,
 } from "../runtime/workbench/service.ts";
@@ -256,81 +261,61 @@ test("macOS refuses to replace a service definition that belongs to another inst
   assert.equal(existsSync(join(stateRoot, "runtime")), false, "a refused installation leaves no runtime copy behind");
 });
 
-test("Windows service definition: own task name, --state-root, never forced, and ownership refusal", async (t) => {
+test("Windows SCM service definition, migration ordering, and ownership refusal", async (t) => {
   const base = await tempDir(t, "vibe-service-win-");
   const stateRoot = join(base, "state-home");
   await mkdir(stateRoot, { recursive: true });
   const env = { ...process.env, VIBE_STATE_HOME: stateRoot };
   const nodePath = "C:\\node\\node.exe";
   const scriptPath = "C:\\vibe\\syncd.js";
+  const wrapperPath = join(base, "WinSW-x64.exe");
+  await writeFile(wrapperPath, "fake wrapper", "utf8");
 
-  assert.equal(WINDOWS_TASK_NAME, "VibeCodingCodexSyncd");
-  const launcherPath = stableSyncdLauncherPath(env);
-  const createArgs = buildWindowsSchtasksCreateArgs({ launcherPath, env });
-  assert.deepEqual(createArgs, [
-    "/Create", "/TN", "VibeCodingCodexSyncd", "/SC", "ONLOGON", "/TR", `"${windowsWscriptPath(env)}" //B //NoLogo "${launcherPath}"`,
-  ], "the task runs the hidden launcher, never node.exe directly");
-  assert.equal(createArgs.includes("/F"), false, "an existing task is never overwritten blindly");
-  assert.match(renderWindowsLauncher({ nodePath, scriptPath: join(base, "syncd.ts"), stateRoot }), /--experimental-strip-types/u, "a source entry is run with type stripping");
-  assert.match(renderWindowsLauncher({ nodePath, scriptPath, stateRoot }), /VIBE_SYNCD_LAUNCHER/u, "the launcher marks its child so the child exits when wscript does");
+  assert.equal(WINDOWS_SERVICE_NAME, "VibeCodingCodexSyncd");
+  const xml = renderWindowsServiceXml({ serviceName: WINDOWS_SERVICE_NAME, nodePath, scriptPath, stateRoot });
+  assert.match(xml, /<id>VibeCodingCodexSyncd<\/id>/u);
+  assert.match(xml, /<startmode>Automatic<\/startmode>/u);
+  assert.match(xml, /<delayedAutoStart>true<\/delayedAutoStart>/u);
+  assert.match(xml, /<username>LocalSystem<\/username>/u);
+  assert.match(xml, /<onfailure action="restart" delay="5 sec"\/>/u);
+  assert.match(xml, /<resetfailure>1 day<\/resetfailure>/u);
+  assert.match(xml, /VIBE_WORKBENCH_SYNCD_MANAGED.*windows-scm/u);
 
-  // `schtasks /Query /V /FO CSV`: a header and one record. The column order is the same in every UI language.
-  const CSV_HEADER = '"HostName","TaskName","Next Run Time","Status","Logon Mode","Last Run Time","Last Result","Author","Task To Run","Start Date"';
-  const query = (command: string, status = "Running", header = CSV_HEADER, lastResult = "267009") =>
-    [header, `"PC","\\${WINDOWS_TASK_NAME}","N/A","${status}","Interactive only","N/A","${lastResult}","user","${command.replaceAll('"', '""')}","N/A"`].join("\r\n");
-  let registered = "";
+  let installed = false;
   const calls: Call[] = [];
+  const serviceBinary = join(stateRoot, "service", `${WINDOWS_SERVICE_NAME}.exe`);
   const exec: ExecRunner = (file, args) => {
     calls.push({ file, args });
-    if (args[0] === "/Query") {
-      if (!registered) throw new Error("not registered");
-      return query(registered);
+    if (file.toLowerCase().endsWith("sc.exe")) {
+      if (!installed) throw new Error("service not installed");
+      if (args[0] === "qc") return `SERVICE_NAME: ${WINDOWS_SERVICE_NAME}\r\n        BINARY_PATH_NAME   : ${serviceBinary}`;
+      if (args[0] === "query") return "        STATE              : 4  RUNNING";
     }
+    if (args[0] === "/Query") throw new Error("task not registered");
+    if (args[0] === "install") { installed = true; return ""; }
+    if (args[0] === "uninstall") { installed = false; return ""; }
     return "";
   };
+
   const stable = stableSyncdScriptPath(env);
-  const options = { env, platform: "win32" as const, nodePath, scriptPath: stable, distDir: null, exec };
-  const installed = await installSyncService(options);
-  assert.equal(installed.ok, true);
-  assert.equal(installed.manager, "schtasks");
-  assert.equal(installed.label, WINDOWS_TASK_NAME);
-  assert.deepEqual(calls.map(call => call.args[0]), ["/Query", "/End", "/Delete", "/Create", "/Run"], "the task is checked for ownership, a leftover of this installation is removed, then it is created and started");
-  assert.equal(calls.find(call => call.args[0] === "/Create")?.args.includes("/F"), false, "creation is never forced");
-  assert.equal(calls[0]?.args[2], WINDOWS_TASK_NAME);
+  const options = { env, platform: "win32" as const, nodePath, scriptPath: stable, distDir: null, exec, winSwPath: wrapperPath };
+  const result = await installSyncService(options);
+  assert.equal(result.ok, true);
+  assert.equal(result.manager, "scm");
+  assert.equal(result.label, WINDOWS_SERVICE_NAME);
+  assert.equal(result.configPath, windowsServiceConfigPath(env));
+  assert.deepEqual(calls.map(call => call.args[0]), ["qc", "/Query", "/Query", "qc", "install", "start"], "SCM is installed and started before any legacy task cleanup");
 
-  registered = `"${windowsWscriptPath(env)}" //B //NoLogo "${launcherPath}"`;
-  calls.length = 0;
-  const again = await installSyncService(options);
-  assert.equal(again.ok, true, "a task of this state root is replaced");
-  assert.deepEqual(calls.map(call => call.args[0]), ["/Query", "/End", "/Delete", "/Create", "/Run"], "the owned task is stopped and removed before it is created again");
-  const status = await inspectSyncService({ env, platform: "win32", exec });
-  assert.equal(status.installed, true);
-  assert.equal(status.loaded, true);
-  assert.equal(status.launcherPath, launcherPath);
-  assert.equal(status.configuredScriptPath, launcherPath);
-  assert.equal(status.configuredNodePath, nodePath, "the interpreter is read back from the launcher");
-  assert.equal(status.matchesCurrentBuild, true);
-  assert.equal(status.detail, "registered_and_running");
+  const serviceXml = await readFile(windowsServiceConfigPath(env), "utf8");
+  assert.match(serviceXml, /--state-root/u);
+  assert.equal((await inspectSyncService({ env, platform: "win32", exec })).manager, "scm");
 
-  registered = `"C:\\other\\node.exe" "C:\\other-install\\syncd.js" --state-root "C:\\other"`;
-  calls.length = 0;
-  const launcherBefore = await readFile(stableSyncdLauncherPath(env));
-  await assert.rejects(() => installSyncService(options), /belongs to another installation and was left untouched/u);
-  assert.deepEqual(calls.map(call => call.args[0]), ["/Query"], "the foreign task is only read; it is never created, run, ended or deleted");
-  assert.deepEqual(await readFile(stableSyncdLauncherPath(env)), launcherBefore, "a refused installation writes nothing");
-
-  // A localized UI translates the header; column positions and CSV quoting do not change.
-  const LOCALIZED_HEADER = '"主机名","任务名","下次运行时间","模式","登录模式","上次运行时间","上次结果","作者","要运行的任务","开始日期"';
-  const localizedExec: ExecRunner = (file, args) => { calls.push({ file, args }); return query(registered, "Running", LOCALIZED_HEADER); };
-  assert.equal((await inspectSyncService({ env, platform: "win32", exec: localizedExec })).configuredScriptPath, "C:\\other-install\\syncd.js");
-
-  calls.length = 0;
-  const uninstalled = await uninstallSyncService({ env, platform: "win32", nodePath, scriptPath: stable, distDir: null, exec });
-  assert.equal(uninstalled.ok, true);
-  assert.equal(uninstalled.manager, "schtasks");
-  assert.deepEqual(calls.map(call => call.args[0]), ["/End", "/Delete"]);
+  const foreignExec: ExecRunner = (file, args) => {
+    if (file.toLowerCase().endsWith("sc.exe") && args[0] === "qc") return `SERVICE_NAME: ${WINDOWS_SERVICE_NAME}\r\n        BINARY_PATH_NAME   : C:\\other\\VibeCodingCodexSyncd.exe`;
+    throw new Error("unexpected command");
+  };
+  await assert.rejects(() => installSyncService({ ...options, exec: foreignExec }), /belongs to another installation/u);
 });
-
 test("a refused installation writes nothing even when a compiled runtime would be copied", { skip: !existsSync(join(DIST, "runtime", "workbench", "syncd.js")) }, async (t) => {
   const base = await tempDir(t, "vibe-service-refused-copy-");
   const launchdDir = join(base, "LaunchAgents");

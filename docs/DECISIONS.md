@@ -30,7 +30,7 @@
 
 **状态：** 已接受
 
-`service-install` 把构建产物复制到 `<状态根>/runtime/<版本>/`，服务定义指向这份副本。安装前核对已有服务定义的归属，不属于本插件时拒绝安装，不卸载、不覆盖。macOS 的服务名是 `com.vibe-coding.codex.syncd`，Windows 的任务名是 `VibeCodingCodexSyncd`。
+`service-install` 把构建产物复制到 `<状态根>/runtime/<版本>/`，服务定义指向这份副本。安装前核对已有服务定义的归属，不属于本插件时拒绝安装，不卸载、不覆盖。macOS 的服务名是 `com.vibe-coding.codex.syncd`，Windows 的服务名是 `VibeCodingCodexSyncd`。旧的同名计划任务只用于迁移，服务安装成功后删除。
 
 macOS 保留用户登录域的 LaunchAgent；主服务由 launchd 在异常退出后重启，另一个 `.watchdog` Agent 每 60 秒短暂运行。它只处理同一受管进程连续两次心跳停滞（超过 90 秒），不处理正常退出、缺失实例、身份不明或业务同步错误。采样间隔超过 90 秒或时钟回退后宽限 120 秒；看门狗的恢复请求每 10 分钟最多 3 次，不限制 launchd 自身异常重启。`kickstart -k` 按 label 操作，最后复核与系统调用之间仍有进程切换窗口。
 
@@ -59,3 +59,9 @@ Claude Code 安装插件时不执行构建，所以 `dist/` 入库。`npm run bu
 **状态：** 已接受
 
 本次迁移改变的是宿主外壳与设备状态的位置。Task 的数据契约、状态迁移、证据新鲜度规则和 reviewer 摘要绑定保持不变；reviewer 的输出格式与 `task apply-review` 的校验规则对齐。修改这些契约需要新的需求基线和回归证据。
+
+## D-110：Windows 使用 SCM 管理同步生命周期
+
+**状态：** 已接受
+
+Windows 由 Service Control Manager 管理 `VibeCodingCodexSyncd`，WinSW 2.15.0 作为随插件分发的固定版本包装器。服务设置为自动启动、延迟启动并在失败后 5 秒重启。服务账户使用 `LocalSystem`，状态根通过显式 `VIBE_STATE_HOME` 保持为当前 Codex 用户的 `~/.codex/vibe-worklog/`。安装前校验服务和旧计划任务归属，先成功启动 SCM 服务，再删除旧计划任务。卸载只删除属于本插件的服务与旧任务。

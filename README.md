@@ -65,10 +65,11 @@ codex --sandbox read-only
 同步由一个机器级的后台服务 `vibe-syncd` 完成，它只由 `workbench service-install` 和系统服务管理器启动，其他命令不会启动或替换它。
 
 1. `workbench connect` 绑定工程并同步一次。Key 默认来自 `WORKBENCH_KEY` 环境变量或用户自建的文件；用户明确给出时也可以直接放进本次输入，但不写进仓库、`.vibe/`、日志或回复。
-2. 征得同意后执行 `workbench service-install`，注册并启动后台服务（macOS 为 launchd，Windows 为计划任务）。
-3. 同步冲突由用户决定；远端服务器上的操作只在明确要求时执行。
-4. `.vibe/docs/` 中二进制或超过 1 MiB 的文件按附件单独同步：单文件上限 50 MB，保留当前版本与最近 3 个历史版本。附件冲突和文档一样进入冲突列表并保留本地副本；删除留下墓碑，重建或恢复旧版本都作为新版本同步。旧版服务端（schema < 8）只警告一次并保留本地附件。文档与附件使用独立通道和预算，`connect`/`sync` 可传 `assetBudgetMs`（或设置 `VIBE_ASSET_BUDGET_MS`，默认 300000）控制附件预算。
-5. `workbench disconnect` 停止同步某个工程；`workbench doctor` 用于诊断，包括服务端 schema v8、附件端点与 hook 信任状态。
+2. 征得同意后执行 `workbench service-install`，注册并启动后台服务（macOS 为 launchd，Windows 为 Windows Service Control Manager 服务（由 WinSW 包装））。
+3. Windows 服务由 SCM 设置为自动启动并配置失败后 5 秒重启。服务使用固定版本、随插件分发的 WinSW 包装器，运行目录和状态根位于 `~/.codex/vibe-worklog/`。升级时先启动新服务，再清理旧的计划任务。
+4. 同步冲突由用户决定；远端服务器上的操作只在明确要求时执行。
+5. `.vibe/docs/` 中二进制或超过 1 MiB 的文件按附件单独同步：单文件上限 50 MB，保留当前版本与最近 3 个历史版本。附件冲突和文档一样进入冲突列表并保留本地副本；删除留下墓碑，重建或恢复旧版本都作为新版本同步。旧版服务端（schema < 8）只警告一次并保留本地附件。文档与附件使用独立通道和预算，`connect`/`sync` 可传 `assetBudgetMs`（或设置 `VIBE_ASSET_BUDGET_MS`，默认 300000）控制附件预算。
+6. `workbench disconnect` 停止同步某个工程；`workbench doctor` 用于诊断，包括服务端 schema v8、附件端点与 hook 信任状态。
 
 本插件的状态根默认在 `<CODEX_HOME 或 ~/.codex>/vibe-worklog/`，与机器上其他宿主插件的状态互不相通，Vibe Task 不能跨宿主续做。同一个工程请只在一个宿主里绑定。
 

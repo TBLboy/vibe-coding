@@ -28,7 +28,7 @@
 | 只读命令不启动进程、不写状态；`status` 不登记工程；`disconnect` 注销工程并清除凭据，不停止服务 | `plugin-workbench` |
 | `workbench doctor` 的各项诊断：OS 同步服务状态、hook 信任状态（`hook_trust`，子串匹配 `config.toml` 的 `[hooks.state]`，不做哈希校验）、`vibe-syncd` 进程与构建一致性、已注册工作空间 | `plugin-workbench` |
 | macOS：模拟 launchctl、真实隔离 Node worker；双任务安装与卸载、同版本回滚、权限及不明归属拒绝、心跳失效、代次切换、睡眠宽限和限流 | `plugin-service-macos`、`plugin-syncd-sse`、`plugin-workbench` |
-| 同步服务：新服务名与任务名、`--state-root`、归属检查拒绝时不写入任何内容、稳定副本、单实例、`disconnect` 后不再同步该工程；Windows 本地化输出、去引号命令、隐藏启动器的解析与父进程守卫 | `plugin-syncd-sse`、`plugin-service-windows`、`plugin-workbench`、`workbench-e2e` |
+| 同步服务：SCM 服务名与旧任务迁移、`--state-root`、归属检查拒绝时不写入任何内容、稳定副本、单实例、`disconnect` 后不再同步该工程；Windows SCM XML、失败重启配置、服务归属拒绝、旧任务迁移、旧任务本地化输出、去引号命令、隐藏启动器的解析与父进程守卫 | `plugin-syncd-sse`、`plugin-service-windows`、`plugin-workbench`、`workbench-e2e` |
 | 同步的退避、预算重试、文件监听重挂 | `plugin-worker-resilience` |
 | 安装器：`manage-plugin.mjs` 的参数校验（不碰 `codex` 或 OS 服务）；在真实 Codex CLI 可用时，隔离 `CODEX_HOME` 下的完整 `install`/`uninstall` 往返（marketplace add → plugin add → service-install → service-uninstall → plugin remove → marketplace remove） | `plugin-manage-script` |
 | Vibe Task 的状态机、证据规则、策略、记录校验、回执归属 | `task-machine`、`task-policy`、`task-record`、`artifact-evidence`、`memory-policy`、`plugin-task`、`plugin-boundaries`、`plugin-release-regressions` |

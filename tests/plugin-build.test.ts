@@ -23,8 +23,9 @@ async function sourceDigest(): Promise<string> {
   }
   await walk(join(root, "runtime"));
   await walk(join(root, "shared"));
-  // The engineering template is copied into dist/ and read at run time; it is part of the build.
+  // The engineering template and the vendored WinSW wrapper are copied into dist and are part of the build.
   hash.update("shared/team-contracts/templates/engineering-dev.json").update("\0").update(await readFile(join(root, "shared", "team-contracts", "templates", "engineering-dev.json"))).update("\0");
+  hash.update("vendor/winsw/v2.15.0/WinSW-x64.exe").update("\0").update(await readFile(join(root, "vendor", "winsw", "v2.15.0", "WinSW-x64.exe"))).update("\0");
   return hash.digest("hex").slice(0, 16);
 }
 

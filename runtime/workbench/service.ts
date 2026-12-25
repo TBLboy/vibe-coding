@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { userInfo } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildIdentity, type BuildIdentity } from "../build-info.ts";
@@ -9,6 +10,7 @@ import { MACOS_SERVICE_LABEL, launchAgents, parseLaunchdProgramArguments, parseL
 import { changeMacService } from "./mac-service.ts";
 export { MACOS_SERVICE_LABEL, macOsPlistPath, parseLaunchdLabel, parseLaunchdProgramArguments, parseLaunchdScriptPath, renderLaunchdPlist, type LaunchdPlistInput } from "./launchd.ts";
 export const WINDOWS_TASK_NAME = "VibeCodingCodexSyncd";
+export const WINDOWS_SERVICE_NAME = "VibeCodingCodexSyncd";
 
 export type ExecRunner = (file: string, args: string[], options?: { env?: NodeJS.ProcessEnv }) => string;
 
@@ -23,12 +25,14 @@ export interface ServiceOptions {
   timeoutMs?: number;
   /** Directory to copy to the stable location; defaults to the `dist/` that contains the running code. */
   distDir?: string | null;
+  /** Test or source-checkout override for the packaged WinSW executable. */
+  winSwPath?: string | null;
 }
 
 export interface ServiceStatus {
   platform: NodeJS.Platform;
   supported: boolean;
-  manager: "launchd" | "schtasks" | "unsupported";
+  manager: "launchd" | "scm" | "schtasks" | "unsupported";
   label: string;
   installed: boolean;
   loaded: boolean;
@@ -51,7 +55,7 @@ export interface ServiceStatus {
 export interface ServiceActionResult {
   ok: boolean;
   platform: NodeJS.Platform;
-  manager: "launchd" | "schtasks" | "unsupported";
+  manager: "launchd" | "scm" | "schtasks" | "unsupported";
   label: string;
   configPath: string | null;
   scriptPath: string;
@@ -92,9 +96,33 @@ export function stableSyncdLauncherPath(env: NodeJS.ProcessEnv = process.env, id
   return join(stableRuntimeDir(env, identity), "vibe-syncd.vbs");
 }
 
+/** The WinSW executable is copied to a version-neutral state directory so upgrades do not change SCM's binary path. */
+export function windowsServiceDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(stateHome(env), "service");
+}
+
+export function windowsServiceExecutablePath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(windowsServiceDir(env), `${WINDOWS_SERVICE_NAME}.exe`);
+}
+
+export function windowsServiceConfigPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(windowsServiceDir(env), `${WINDOWS_SERVICE_NAME}.xml`);
+}
+
+export function packagedWindowsServiceWrapperPath(env: NodeJS.ProcessEnv = process.env, identity: BuildIdentity = buildIdentity()): string {
+  return join(stableRuntimeDir(env, identity), "dist", "runtime", "workbench", `${WINDOWS_SERVICE_NAME}.exe`);
+}
+
 /** `wscript.exe` is a GUI process: launching node through it shows no console window. */
 export function windowsWscriptPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.SystemRoot ?? env.WINDIR ?? "C:\\Windows", "System32", "wscript.exe");
+}
+
+/** Current user to scope the Windows logon task to. */
+export function windowsTaskUserId(env: NodeJS.ProcessEnv = process.env): string {
+  const username = env.USERNAME?.trim() || userInfo().username;
+  const domain = env.USERDOMAIN?.trim();
+  return domain ? `${domain}\\${username}` : username;
 }
 
 function inside(base: string, target: string): boolean {
@@ -102,11 +130,24 @@ function inside(base: string, target: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
+function xmlEscape(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+/** The arguments passed to node by either the legacy launcher or the SCM service. */
+export function windowsNodeArguments(input: { scriptPath: string; stateRoot: string }): string {
+  return input.scriptPath.endsWith(".ts")
+    ? `--experimental-strip-types "${input.scriptPath}" --state-root "${input.stateRoot}"`
+    : `"${input.scriptPath}" --state-root "${input.stateRoot}"`;
+}
 /** The node command a launcher or a legacy task entry runs. */
 export function windowsNodeCommand(input: { nodePath: string; scriptPath: string; stateRoot: string }): string {
-  return input.scriptPath.endsWith(".ts")
-    ? `"${input.nodePath}" --experimental-strip-types "${input.scriptPath}" --state-root "${input.stateRoot}"`
-    : `"${input.nodePath}" "${input.scriptPath}" --state-root "${input.stateRoot}"`;
+  return `"${input.nodePath}" ${windowsNodeArguments(input)}`;
 }
 
 /**
@@ -124,15 +165,134 @@ export function renderWindowsLauncher(input: { nodePath: string; scriptPath: str
   ].join("\r\n");
 }
 
-export function buildWindowsSchtasksCreateArgs(input: {
+export interface WindowsServiceXmlInput {
+  serviceName?: string;
+  nodePath: string;
+  scriptPath: string;
+  stateRoot: string;
+  workingDirectory?: string;
+}
+
+/** WinSW configuration for the SCM-managed daemon. The service account is explicit and has no password. */
+export function renderWindowsServiceXml(input: WindowsServiceXmlInput): string {
+  const serviceName = input.serviceName ?? WINDOWS_SERVICE_NAME;
+  const workingDirectory = input.workingDirectory ?? input.stateRoot;
+  const args = windowsNodeArguments({ scriptPath: input.scriptPath, stateRoot: input.stateRoot });
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<service>',
+    `  <id>${xmlEscape(serviceName)}</id>`,
+    `  <name>Vibe Coding Codex Sync Service</name>`,
+    `  <description>Vibe Coding Codex background workspace synchronization.</description>`,
+    '  <startmode>Automatic</startmode>',
+    '  <delayedAutoStart>true</delayedAutoStart>',
+    '  <serviceaccount>',
+    '    <username>LocalSystem</username>',
+    '  </serviceaccount>',
+    `  <workingdirectory>${xmlEscape(workingDirectory)}</workingdirectory>`,
+    `  <executable>${xmlEscape(input.nodePath)}</executable>`,
+    `  <arguments>${xmlEscape(args)}</arguments>`,
+    '  <env name="VIBE_WORKBENCH_SYNCD_MANAGED" value="windows-scm"/>',
+    '  <onfailure action="restart" delay="5 sec"/>',
+    '  <resetfailure>1 day</resetfailure>',
+    '  <stoptimeout>15 sec</stoptimeout>',
+    '  <logpath>%BASE%\logs</logpath>',
+    '  <log mode="roll"/>',
+    '</service>',
+    '',
+  ].join("\r\n");
+}
+
+function parseWindowsServiceXml(xml: string): { nodePath: string | null; scriptPath: string | null } {
+  const decode = (value: string): string => value
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+  const value = (tag: string): string | null => {
+    const match = xml.match(new RegExp(`<${tag}>([^<]*)</${tag}>`, "u"));
+    return match ? decode(match[1]!) : null;
+  };
+  const nodePath = value("executable");
+  const args = value("arguments") ?? "";
+  const quoted = [...args.matchAll(/"([^"]+\.(?:js|ts))"/gu)].map(item => item[1]!);
+  const scriptPath = quoted.find(item => item.endsWith("syncd.js") || item.endsWith("syncd.ts")) ?? null;
+  return { nodePath, scriptPath };
+}
+
+function windowsScPath(env: NodeJS.ProcessEnv): string {
+  return join(env.SystemRoot ?? env.WINDIR ?? "C:\\Windows", "System32", "sc.exe");
+}
+
+function windowsServiceRunning(output: string): boolean {
+  return /STATE\s*:\s*\d+\s+RUNNING/iu.test(output);
+}
+
+function windowsServiceBinaryPath(output: string): string | null {
+  const raw = output.match(/BINARY_PATH_NAME\s*:\s*(.+)/iu)?.[1]?.trim();
+  if (!raw) return null;
+  return raw.match(/^"([^"]+)"/u)?.[1] ?? raw.split(/\s+/u, 1)[0] ?? null;
+}
+
+export interface WindowsTaskXmlInput {
   taskName?: string;
   launcherPath: string;
+  userId: string;
   env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * A least-privilege logon task owned by the current user. `schtasks /SC ONLOGON`
+ * requires elevation on Windows for a standard user; XML registration does not.
+ */
+export function renderWindowsTaskXml(input: WindowsTaskXmlInput): string {
+  const taskName = input.taskName ?? WINDOWS_TASK_NAME;
+  const wscript = windowsWscriptPath(input.env);
+  const args = `//B //NoLogo "${input.launcherPath}"`;
+  return [
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    '  <RegistrationInfo>',
+    `    <Description>${xmlEscape(`Vibe Coding Codex sync service (${taskName})`)}</Description>`,
+    '  </RegistrationInfo>',
+    '  <Triggers>',
+    '    <LogonTrigger>',
+    `      <UserId>${xmlEscape(input.userId)}</UserId>`,
+    '    </LogonTrigger>',
+    '  </Triggers>',
+    '  <Principals>',
+    '    <Principal id="Author">',
+    `      <UserId>${xmlEscape(input.userId)}</UserId>`,
+    '      <LogonType>InteractiveToken</LogonType>',
+    '      <RunLevel>LeastPrivilege</RunLevel>',
+    '    </Principal>',
+    '  </Principals>',
+    '  <Settings>',
+    '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>',
+    '    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>',
+    '    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>',
+    '    <Enabled>true</Enabled>',
+    '    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>',
+    '  </Settings>',
+    '  <Actions Context="Author">',
+    '    <Exec>',
+    `      <Command>${xmlEscape(wscript)}</Command>`,
+    `      <Arguments>${xmlEscape(args)}</Arguments>`,
+    '    </Exec>',
+    '  </Actions>',
+    '</Task>',
+    '',
+  ].join("\r\n");
+}
+
+export function buildWindowsSchtasksCreateArgs(input: {
+  taskName?: string;
+  taskXmlPath: string;
 }): string[] {
   const taskName = input.taskName ?? WINDOWS_TASK_NAME;
-  const tr = `"${windowsWscriptPath(input.env)}" //B //NoLogo "${input.launcherPath}"`;
   // No /F: an existing task is checked for ownership and deleted first, so the forced overwrite never touches a foreign task.
-  return ["/Create", "/TN", taskName, "/SC", "ONLOGON", "/TR", tr];
+  return ["/Create", "/TN", taskName, "/XML", input.taskXmlPath];
 }
 
 /**
@@ -228,14 +388,41 @@ async function launcherNodePath(launcherPath: string): Promise<string | null> {
   }
 }
 
-function assertOwnedWindowsTask(exec: ExecRunner, env: NodeJS.ProcessEnv): void {
+function windowsTaskOwnership(exec: ExecRunner, env: NodeJS.ProcessEnv): "absent" | "owned" | "foreign" {
   let existing: string;
   try { existing = exec("schtasks", ["/Query", "/TN", WINDOWS_TASK_NAME, "/V", "/FO", "CSV"], { env }); }
-  catch { return; }
+  catch { return "absent"; }
   const toRun = windowsTaskToRun(existing);
-  if (!toRun || !toRun.includes(stableRuntimeDir(env))) {
-    throw new Error(`Scheduled task ${WINDOWS_TASK_NAME} belongs to another installation and was left untouched; remove it yourself before installing this service`);
-  }
+  if (!toRun) return "foreign";
+  const command = windowsTaskCommand(toRun);
+  const entry = command.launcherPath ?? command.scriptPath;
+  return entry && inside(join(stateHome(env), "runtime"), entry) ? "owned" : "foreign";
+}
+
+function hasOwnedWindowsTask(exec: ExecRunner, env: NodeJS.ProcessEnv): boolean {
+  return windowsTaskOwnership(exec, env) === "owned";
+}
+
+function assertOwnedWindowsTask(exec: ExecRunner, env: NodeJS.ProcessEnv): void {
+  const ownership = windowsTaskOwnership(exec, env);
+  if (ownership === "foreign") throw new Error(`Scheduled task ${WINDOWS_TASK_NAME} belongs to another installation and was left untouched; remove it yourself before installing this service`);
+}
+
+function windowsServiceOwnership(exec: ExecRunner, env: NodeJS.ProcessEnv): "absent" | "owned" | "foreign" {
+  let output: string;
+  try { output = exec(windowsScPath(env), ["qc", WINDOWS_SERVICE_NAME], { env }); }
+  catch { return "absent"; }
+  const binary = windowsServiceBinaryPath(output);
+  if (!binary) return "absent";
+  return inside(windowsServiceDir(env), binary) || inside(join(stateHome(env), "runtime"), binary) ? "owned" : "foreign";
+}
+
+function hasWindowsService(exec: ExecRunner, env: NodeJS.ProcessEnv): boolean {
+  return windowsServiceOwnership(exec, env) !== "absent";
+}
+
+function assertOwnedWindowsService(exec: ExecRunner, env: NodeJS.ProcessEnv): void {
+  if (windowsServiceOwnership(exec, env) === "foreign") throw new Error(`Windows service ${WINDOWS_SERVICE_NAME} belongs to another installation and was left untouched; remove it yourself before installing this service`);
 }
 
 export async function installSyncService(options: ServiceOptions = {}): Promise<ServiceActionResult> {
@@ -250,30 +437,59 @@ export async function installSyncService(options: ServiceOptions = {}): Promise<
   if (platform === "darwin") {
     return changeMacService("install", { ...options, env, exec, nodePath, scriptPath: options.scriptPath ?? resolveSyncdScriptPath(env) }, stableSyncdScriptPath(env));
   }
-  if (platform === "win32") assertOwnedWindowsTask(exec, env);
+  if (platform === "win32") {
+    assertOwnedWindowsService(exec, env);
+    assertOwnedWindowsTask(exec, env);
+  }
 
   const scriptPath = await installStableCopy(options.scriptPath ?? resolveSyncdScriptPath(env), env, options.distDir);
 
   if (platform === "win32") {
+    const serviceDir = windowsServiceDir(env);
+    const serviceExecutable = windowsServiceExecutablePath(env);
+    const serviceConfig = windowsServiceConfigPath(env);
+    const wrapperSource = options.winSwPath ?? packagedWindowsServiceWrapperPath(env);
+    const legacyTaskExists = hasOwnedWindowsTask(exec, env);
+    const serviceExists = hasWindowsService(exec, env);
     const launcherPath = stableSyncdLauncherPath(env);
-    await mkdir(dirname(launcherPath), { recursive: true, mode: 0o700 });
-    // UTF-16 LE with BOM keeps non-ASCII profile paths readable to Windows Script Host.
-    await writeFile(launcherPath, Buffer.from("\ufeff" + renderWindowsLauncher({ nodePath, scriptPath, stateRoot }), "utf16le"), { mode: 0o600 });
-    const createArgs = buildWindowsSchtasksCreateArgs({ taskName: WINDOWS_TASK_NAME, launcherPath, env });
-    // The ownership check above passed, so the existing task is this installation's own and is replaced.
-    try { exec("schtasks", ["/End", "/TN", WINDOWS_TASK_NAME], { env }); } catch { /* not running */ }
-    try { exec("schtasks", ["/Delete", "/TN", WINDOWS_TASK_NAME, "/F"], { env }); } catch { /* not registered */ }
-    exec("schtasks", createArgs, { env });
-    try { exec("schtasks", ["/Run", "/TN", WINDOWS_TASK_NAME], { env }); } catch { /* will start on logon */ }
+    await mkdir(serviceDir, { recursive: true, mode: 0o700 });
+    // WinSW is the installed service binary and is locked while the service exists.
+    // Remove the old SCM registration before replacing the wrapper, while keeping the
+    // legacy task alive as the rollback path until the new service starts.
+    if (serviceExists) {
+      try { exec(serviceExecutable, ["stop", serviceConfig, "--no-elevate"], { env }); } catch { /* already stopped */ }
+      try { exec(serviceExecutable, ["uninstall", serviceConfig, "--no-elevate"], { env }); } catch { /* already removed */ }
+    }
+    if (wrapperSource && existsSync(wrapperSource)) await cp(wrapperSource, serviceExecutable);
+    else if (!existsSync(serviceExecutable)) throw new Error(`WinSW wrapper is missing: ${wrapperSource ?? "unknown"}`);
+    const xml = renderWindowsServiceXml({ serviceName: WINDOWS_SERVICE_NAME, nodePath, scriptPath, stateRoot });
+    await writeFile(serviceConfig, xml, { encoding: "utf8", mode: 0o600 });
+
+    if (legacyTaskExists) {
+      try { exec("schtasks", ["/End", "/TN", WINDOWS_TASK_NAME], { env }); } catch { /* already stopped */ }
+    }
+    try {
+      exec(serviceExecutable, ["install", serviceConfig, "--no-elevate"], { env });
+      exec(serviceExecutable, ["start", serviceConfig, "--no-elevate"], { env });
+    } catch (error) {
+      if (legacyTaskExists) {
+        try { exec("schtasks", ["/Run", "/TN", WINDOWS_TASK_NAME], { env }); } catch { /* report original failure */ }
+      }
+      throw error;
+    }
+    // The SCM service is started successfully before the legacy logon task is removed.
+    if (legacyTaskExists) {
+      try { exec("schtasks", ["/Delete", "/TN", WINDOWS_TASK_NAME, "/F"], { env }); } catch { /* migration cleanup is best effort */ }
+    }
     return {
       ok: true,
       platform,
-      manager: "schtasks",
-      label: WINDOWS_TASK_NAME,
-      configPath: null,
-      scriptPath: launcherPath,
+      manager: "scm",
+      label: WINDOWS_SERVICE_NAME,
+      configPath: serviceConfig,
+      scriptPath,
       action: "installed",
-      detail: `Registered and started ${WINDOWS_TASK_NAME} via Windows Task Scheduler`,
+      detail: `Registered and started ${WINDOWS_SERVICE_NAME} via Windows Service Control Manager`,
     };
   }
 
@@ -300,18 +516,27 @@ export async function uninstallSyncService(options: ServiceOptions = {}): Promis
   }
 
   if (platform === "win32") {
+    assertOwnedWindowsService(exec, env);
+    assertOwnedWindowsTask(exec, env);
+    const serviceExecutable = windowsServiceExecutablePath(env);
+    const serviceConfig = windowsServiceConfigPath(env);
+    if (existsSync(serviceExecutable)) {
+      try { exec(serviceExecutable, ["stop", serviceConfig, "--no-elevate"], { env }); } catch { /* already stopped */ }
+      try { exec(serviceExecutable, ["uninstall", serviceConfig, "--no-elevate"], { env }); } catch { /* already removed */ }
+    }
     try { exec("schtasks", ["/End", "/TN", WINDOWS_TASK_NAME], { env }); } catch { /* not running */ }
     try { exec("schtasks", ["/Delete", "/TN", WINDOWS_TASK_NAME, "/F"], { env }); } catch { /* not registered */ }
+    await rm(windowsServiceDir(env), { recursive: true, force: true });
     await rm(join(stateHome(env), "runtime"), { recursive: true, force: true });
     return {
       ok: true,
       platform,
-      manager: "schtasks",
-      label: WINDOWS_TASK_NAME,
-      configPath: null,
+      manager: "scm",
+      label: WINDOWS_SERVICE_NAME,
+      configPath: serviceConfig,
       scriptPath,
       action: "uninstalled",
-      detail: `Stopped and removed ${WINDOWS_TASK_NAME} (preserved sync-registry and .vibe files)`,
+      detail: `Stopped and removed ${WINDOWS_SERVICE_NAME} and legacy ${WINDOWS_TASK_NAME} (preserved sync-registry and .vibe files)`,
     };
   }
 
@@ -391,43 +616,63 @@ export async function inspectSyncService(options: ServiceOptions = {}): Promise<
   }
 
   if (platform === "win32") {
+    const serviceConfig = windowsServiceConfigPath(env);
+    const serviceExecutable = windowsServiceExecutablePath(env);
     let installed = false;
     let loaded = false;
     let configuredScriptPath: string | null = null;
     let configuredNodePath: string | null = null;
     let launcherPath: string | null = null;
     try {
-      const output = exec("schtasks", ["/Query", "/TN", WINDOWS_TASK_NAME, "/V", "/FO", "CSV"], { env });
+      const qc = exec(windowsScPath(env), ["qc", WINDOWS_SERVICE_NAME], { env });
       installed = true;
-      const record = windowsTaskRecord(output);
-      loaded = windowsTaskRunning(record);
-      const toRun = record[8]?.trim() || null;
-      if (toRun) {
-        const command = windowsTaskCommand(toRun);
-        launcherPath = command.launcherPath;
-        configuredScriptPath = command.launcherPath ?? command.scriptPath;
-        configuredNodePath = command.nodePath ?? (command.launcherPath ? await launcherNodePath(command.launcherPath) : null);
-      }
+      const binary = windowsServiceBinaryPath(qc);
+      launcherPath = binary ? windowsServiceExecutablePath(env) : serviceExecutable;
+      const xml = await readFile(serviceConfig, "utf8");
+      const parsed = parseWindowsServiceXml(xml);
+      configuredScriptPath = parsed.scriptPath;
+      configuredNodePath = parsed.nodePath;
+      loaded = windowsServiceRunning(exec(windowsScPath(env), ["query", WINDOWS_SERVICE_NAME], { env }));
     } catch {
       installed = false;
     }
-    const expectedLauncher = stableSyncdLauncherPath(env);
-    const matchesCurrentBuild = Boolean(configuredScriptPath && (resolve(configuredScriptPath) === resolve(scriptPath) || resolve(configuredScriptPath) === resolve(expectedLauncher)));
+    if (!installed) {
+      // Read old installations during migration so doctor can explain the upgrade path.
+      try {
+        const output = exec("schtasks", ["/Query", "/TN", WINDOWS_TASK_NAME, "/V", "/FO", "CSV"], { env });
+        const record = windowsTaskRecord(output);
+        const toRun = record[8]?.trim() || null;
+        const command = toRun ? windowsTaskCommand(toRun) : { launcherPath: null, scriptPath: null, nodePath: null };
+        launcherPath = command.launcherPath;
+        configuredScriptPath = command.launcherPath ?? command.scriptPath;
+        configuredNodePath = command.nodePath ?? (command.launcherPath ? await launcherNodePath(command.launcherPath) : null);
+        loaded = windowsTaskRunning(record);
+        const expectedLauncher = stableSyncdLauncherPath(env);
+        const matchesCurrentBuild = Boolean(configuredScriptPath && (resolve(configuredScriptPath) === resolve(scriptPath) || resolve(configuredScriptPath) === resolve(expectedLauncher)));
+        return {
+          platform, supported: true, manager: "schtasks", label: WINDOWS_TASK_NAME, installed: true, loaded,
+          configPath: null, scriptPath, launcherPath, configuredScriptPath, configuredNodePath,
+          nodePathExists: configuredNodePath ? existsSync(configuredNodePath) : null, matchesCurrentBuild,
+          detail: loaded ? "registered_and_running" : "registered_idle",
+        };
+      } catch { /* no legacy task */ }
+    }
+    const matchesCurrentBuild = Boolean(configuredScriptPath && resolve(configuredScriptPath) === resolve(scriptPath));
     return {
       platform,
       supported: true,
-      manager: "schtasks",
-      label: WINDOWS_TASK_NAME,
+      manager: "scm",
+      label: WINDOWS_SERVICE_NAME,
       installed,
       loaded,
-      configPath: null,
+      configPath: installed ? serviceConfig : null,
       scriptPath,
       launcherPath,
       configuredScriptPath,
       configuredNodePath,
       nodePathExists: configuredNodePath ? existsSync(configuredNodePath) : null,
       matchesCurrentBuild,
-      detail: installed ? (loaded ? "registered_and_running" : "registered_idle") : "not_registered",
+      detail: installed ? (loaded ? "registered_and_running" : "registered_stopped") : "not_registered",
     };
   }
 

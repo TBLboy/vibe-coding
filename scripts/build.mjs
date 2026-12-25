@@ -21,6 +21,10 @@ await rm(dist, { recursive: true, force: true });
 execFileSync(process.execPath, [join(root, "node_modules", "typescript", "bin", "tsc"), "-p", join(root, "tsconfig.plugin.build.json")], { cwd: root, stdio: "inherit" });
 await mkdir(join(dist, "runtime", "templates"), { recursive: true });
 await copyFile(join(root, "shared", "team-contracts", "templates", "engineering-dev.json"), join(dist, "runtime", "templates", "engineering-dev.json"));
+// WinSW is vendored at a fixed version so Windows service installation is self-contained.
+const winSwSource = join(root, "vendor", "winsw", "v2.15.0", "WinSW-x64.exe");
+const winSwDestination = join(dist, "runtime", "workbench", "VibeCodingCodexSyncd.exe");
+await copyFile(winSwSource, winSwDestination);
 await writeFile(join(dist, "package.json"), '{"type":"module"}\n');
 
 // Build identity: the version plus a content hash of the runtime sources. Two copies of
@@ -40,6 +44,7 @@ async function sourceDigest() {
   await walk(join(root, "shared"));
   // The engineering template is copied into dist/ and read at run time; it is part of the build.
   hash.update("shared/team-contracts/templates/engineering-dev.json").update("\0").update(await readFile(join(root, "shared", "team-contracts", "templates", "engineering-dev.json"))).update("\0");
+  hash.update("vendor/winsw/v2.15.0/WinSW-x64.exe").update("\0").update(await readFile(join(root, "vendor", "winsw", "v2.15.0", "WinSW-x64.exe"))).update("\0");
   return hash.digest("hex").slice(0, 16);
 }
 const buildHash = await sourceDigest();
